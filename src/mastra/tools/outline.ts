@@ -26,6 +26,15 @@ export const outline = process.env.OUTLINE_API_KEY
 
 export const outlineTools = (await outline?.listTools()) || {};
 for (const [name, tool] of Object.entries(outlineTools)) {
+  if (name === "outline_list_documents")
+    tool.description +=
+      " Find the owner's grocery/shopping-list document when no confirmed reference exists. Inputs: query?, collectionId?, includeArchived?, offset?, limit?. Ask the owner to choose ambiguous matches.";
+  if (name === "outline_fetch")
+    tool.description +=
+      ' Read the latest document with {resource:"document",id:<confirmed ID or URL>}. Reuse a confirmed reference; fetch fresh content before an edit.';
+  if (name === "outline_update_document")
+    tool.description +=
+      ' Grocery/list edits must be surgical: {id,editMode:"patch",findText:<unique exact fresh Markdown>,text:<requested replacement>}. Always supply editMode: the server defaults to replace. Preserve unrelated formatting/content. Never retry an uncertain write.';
   if (!tool.requireApproval) continue;
   const requireApproval = tool.requireApproval;
   tool.requireApproval = async (input, context) => {

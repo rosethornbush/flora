@@ -33,22 +33,6 @@ export function textMessage(text: string, ephemeral = false) {
   };
 }
 
-export function progressMessage(text: string, runId: string) {
-  const message = textMessage(text);
-  return {
-    ...message,
-    components: [
-      ...message.components,
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`flora:stop:${runId}`)
-          .setLabel("Stop this response")
-          .setStyle(ButtonStyle.Secondary),
-      ),
-    ],
-  };
-}
-
 export function pendingMessage(run: Run) {
   const pending = run.pending;
   if (!pending) throw new Error("No pending question.");

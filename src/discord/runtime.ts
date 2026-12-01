@@ -15,7 +15,7 @@ import { outlineTools } from "../mastra/tools/outline";
 import { todoistTools } from "../mastra/tools/todoist";
 import { facts, getRun, resourceId, runs, save, userContext, type Run } from "../state";
 import { deliver, editMessage, finishQuestion } from "./delivery";
-import { progressMessage, splitReply, textMessage } from "./messages";
+import { splitReply, textMessage } from "./messages";
 import { active, cancelRun } from "./run-control";
 
 const agent = mastra.getAgent("agent");
@@ -256,34 +256,29 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       if (run.pending.kind === "approval") call.approved = answer === true;
     }
   }
-  let phase = "Thinking...";
+  let phase = "Running";
   let progressId = run.statusMessageId;
   let responseText = run.responseText;
-  let stepText = "";
-  const stepSources = new Map<string, string>();
   let finalDisplayed = false;
   let lastProgress = "";
   let progressPending: Promise<unknown> = Promise.resolve();
+  const renderToolCalls = (visibleCalls: Run["toolCalls"]): string =>
+    visibleCalls
+      .map(
+        (call) =>
+          `-# ${call.status === "Done" ? "" : `${call.status}: `}\`${call.label}\`${call.approved === undefined ? "" : call.approved ? " (approved)" : " (declined)"}`,
+      )
+      .join("\n");
   const updateProgress = () => {
-    const text = [
-      responseText || phase,
-      ...[...calls.values()]
-        .filter((call) => !["Done", "Declined", "Awaiting approval"].includes(call.status))
-        .slice(-8)
-        .map((call) => `-# ${call.status}: ${call.label.split("(")[0].replaceAll("_", " ")}`),
-    ].join("\n");
-    if (finalDisplayed || text === lastProgress) return progressPending;
+    const text = renderToolCalls([...calls.values()].slice(-8));
+    if (finalDisplayed || !text || text === lastProgress) return progressPending;
     lastProgress = text;
     progressPending = progressPending
       .then(async () => {
         const preview = text.slice(-3500);
         const channel = await container.client.channels.fetch(run.channelId);
         if (!channel?.isSendable()) throw new Error("Discord channel is unavailable.");
-        const current = getRun(run.id);
-        const message =
-          current && ["running", "waiting"].includes(current.status)
-            ? progressMessage(preview, run.id)
-            : textMessage(preview);
+        const message = textMessage(preview);
         if (progressId) return channel.messages.edit(progressId, message);
         progressId = (await channel.send(message)).id;
         const latest = getRun(run.id);
@@ -309,26 +304,6 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       if (latest) save({ ...latest, toolCalls: [...calls.values()] });
       await updateProgress();
       return;
-    }
-    if (chunk.type === "text-delta") {
-      stepText += chunk.payload.text;
-      return;
-    }
-    if (chunk.type === "source" && chunk.payload.sourceType === "url" && chunk.payload.url) {
-      stepSources.set(chunk.payload.url, chunk.payload.title);
-      return;
-    }
-    if (chunk.type === "step-finish") {
-      if (stepText) {
-        for (const [url, title] of stepSources) {
-          if (!stepText.includes(url))
-            stepText += `\n[${title.replace(/[[\]]/g, "") || url}](<${url}>)`;
-        }
-        responseText += (responseText ? "\n\n" : "") + stepText;
-        stepText = "";
-        await updateProgress();
-      }
-      stepSources.clear();
     }
     if (
       chunk.type === "tool-call" ||
@@ -458,8 +433,19 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       return "Waiting for your answer.";
     }
     const latest = getRun(run.id) || run;
+    const finalStep = result.steps.at(-1);
+    responseText = finalStep?.text.trim() || "No text response returned.";
+    for (const source of finalStep?.sources || []) {
+      if (
+        source.payload.sourceType !== "url" ||
+        !source.payload.url ||
+        responseText.includes(source.payload.url)
+      )
+        continue;
+      responseText += `\n[${source.payload.title.replace(/[[\]]/g, "") || source.payload.url}](<${source.payload.url}>)`;
+    }
     save({ ...latest, status: "completed", pending: undefined, queuedQuestions: [], responseText });
-    const text = responseText.trim() || result.text || "No text response returned.";
+    const text = [responseText, renderToolCalls([...calls.values()])].filter(Boolean).join("\n\n");
     finalDisplayed = true;
     clearInterval(typingTimer);
     await progressPending;
@@ -487,17 +473,15 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
   } finally {
     clearInterval(typingTimer);
     const status = getRun(run.id)?.status;
-    phase = "Failed.";
-    if (status === "completed") phase = "Done.";
-    else if (status === "waiting") phase = "Paused for your answer.";
+    phase = "Failed";
+    if (status === "completed") phase = "Done";
+    else if (status === "waiting") phase = "Paused";
     else if (status === "cancelled" || controller.signal.aborted) {
-      phase = "Stopped.";
-      if (responseText.trim()) responseText = `${responseText.trim()}\n\nStopped.`;
+      phase = "Stopped";
     }
     for (const call of calls.values()) if (call.status === "Running") call.status = phase;
     const latest = getRun(run.id);
     if (latest) save({ ...latest, toolCalls: [...calls.values()] });
-    if (status === "completed") calls.clear();
     await updateProgress();
     active.delete(run.id);
     finish();

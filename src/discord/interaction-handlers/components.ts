@@ -27,9 +27,7 @@ export class ComponentsHandler extends InteractionHandler {
     const [, action, id] = interaction.customId.split(":");
     if (
       !id ||
-      !["task_cancel", "stop", "cancel", "approve", "deny", "answer", "choice", "modal"].includes(
-        action,
-      )
+      !["task_cancel", "cancel", "approve", "deny", "answer", "choice", "modal"].includes(action)
     )
       return this.none();
     return this.some({ action, id });
@@ -55,21 +53,6 @@ export class ComponentsHandler extends InteractionHandler {
       return;
     }
     const run = getRun(id);
-    if (action === "stop") {
-      if (
-        !run ||
-        !["running", "waiting"].includes(run.status) ||
-        run.channelId !== interaction.channelId ||
-        run.statusMessageId !== interaction.message.id
-      ) {
-        await interaction.reply(textMessage("This response has already finished.", true));
-        return;
-      }
-      await interaction.deferUpdate();
-      await cancelRun(id);
-      await interaction.editReply(textMessage("Stopped."));
-      return;
-    }
     const question =
       run &&
       [...(run.pending ? [run.pending] : []), ...run.queuedQuestions].find(

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createOpenAI } from "@ai-sdk/openai";
-import { parseJsonEventStream, wrapLanguageModel } from "ai";
+import { type JSONSchema7, parseJsonEventStream, wrapLanguageModel } from "ai";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
 
@@ -286,6 +286,50 @@ const responseEventSchema = z.object({
   message: z.string().optional(),
 });
 
+function normalizeCodexSchema(schema: JSONSchema7): JSONSchema7;
+function normalizeCodexSchema(schema: JSONSchema7 | boolean): JSONSchema7 | boolean;
+function normalizeCodexSchema(schema: JSONSchema7 | boolean): JSONSchema7 | boolean {
+  if (schema === true || schema === false) return schema;
+  const normalized = { ...schema };
+  if (schema.propertyNames !== undefined) {
+    // JSON keys are strings; make this explicit for the OpenAI adapter, which strips propertyNames.
+    normalized.propertyNames = { type: "string", allOf: [schema.propertyNames] };
+  }
+  for (const keyword of ["properties", "patternProperties", "definitions", "$defs"] as const) {
+    const children = schema[keyword];
+    if (children)
+      normalized[keyword] = Object.fromEntries(
+        Object.entries(children).map(([key, child]) => [key, normalizeCodexSchema(child)]),
+      );
+  }
+  for (const keyword of ["allOf", "anyOf", "oneOf"] as const) {
+    if (schema[keyword]) normalized[keyword] = schema[keyword].map(normalizeCodexSchema);
+  }
+  for (const keyword of [
+    "additionalProperties",
+    "additionalItems",
+    "contains",
+    "not",
+    "if",
+    "then",
+    "else",
+  ] as const) {
+    if (schema[keyword] !== undefined) normalized[keyword] = normalizeCodexSchema(schema[keyword]);
+  }
+  if (schema.items !== undefined)
+    normalized.items = Array.isArray(schema.items)
+      ? schema.items.map(normalizeCodexSchema)
+      : normalizeCodexSchema(schema.items);
+  if (schema.dependencies)
+    normalized.dependencies = Object.fromEntries(
+      Object.entries(schema.dependencies).map(([key, child]) => [
+        key,
+        Array.isArray(child) ? child : normalizeCodexSchema(child),
+      ]),
+    );
+  return normalized;
+}
+
 export function createLanguageModel(modelId: string, authFile = codexAuthFile) {
   const provider = createOpenAI({
     apiKey: "codex-oauth",
@@ -380,7 +424,10 @@ export function createLanguageModel(modelId: string, authFile = codexAuthFile) {
         // Object unions and intersections omit the root type required by Codex function tools.
         tools: params.tools?.map((tool) =>
           tool.type === "function"
-            ? { ...tool, inputSchema: { type: "object", ...tool.inputSchema } }
+            ? {
+                ...tool,
+                inputSchema: normalizeCodexSchema({ type: "object", ...tool.inputSchema }),
+              }
             : tool,
         ),
         // Disable stored-item references before the provider converts history.

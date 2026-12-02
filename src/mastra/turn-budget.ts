@@ -6,7 +6,6 @@ export const turnBudget = {
     if (stepNumber < turnBudget.maxSteps - 1) return;
     return {
       toolChoice: "none" as const,
-      activeTools: [],
       systemMessages: [
         ...systemMessages,
         {

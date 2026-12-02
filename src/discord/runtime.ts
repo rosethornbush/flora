@@ -378,6 +378,8 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       finalOutput = output;
     },
     prepareStep: (step: ProcessInputStepArgs) => {
+      const current = getRun(run.id) || run;
+      requestContext.set("source", current.ownerMessages.at(-1)?.source || current.source);
       if (step.runId && step.runId !== run.id) {
         const latest = getRun(run.id)!;
         if (!latest.nativeRunIds.includes(step.runId))

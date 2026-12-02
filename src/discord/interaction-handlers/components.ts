@@ -11,6 +11,7 @@ import {
 import { mastra } from "../../mastra";
 import { getRun, resourceId } from "../../state";
 import { ownerId } from "../config";
+import { interactionSource } from "../context";
 import { textMessage } from "../messages";
 import { cancelRun } from "../run-control";
 import { answerRun } from "../runtime";
@@ -87,14 +88,19 @@ export class ComponentsHandler extends InteractionHandler {
       return;
     }
     if (action === "approve" || action === "deny") {
-      await answerRun(id, action === "approve", question.toolCallId);
+      await answerRun(
+        id,
+        action === "approve",
+        question.toolCallId,
+        interactionSource(interaction),
+      );
       return;
     }
     if (action === "choice" && interaction.isButton() && question.kind === "question") {
       const index = Number(interaction.customId.split(":")[3]);
       const choice = Number.isInteger(index) ? question.options[index] : undefined;
       if (!choice) throw new Error("Invalid choice.");
-      await answerRun(id, choice.label, question.toolCallId);
+      await answerRun(id, choice.label, question.toolCallId, interactionSource(interaction));
       return;
     }
     if (action !== "answer" || !interaction.isStringSelectMenu() || question.kind !== "question")
@@ -105,6 +111,7 @@ export class ComponentsHandler extends InteractionHandler {
       id,
       question.multiple ? answers.map(String) : String(answers[0]),
       question.toolCallId,
+      interactionSource(interaction),
     );
   }
 }

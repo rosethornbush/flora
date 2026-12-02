@@ -3,8 +3,9 @@ import { ApplicationIntegrationType, InteractionContextType } from "discord.js";
 import { z } from "zod";
 
 import { mastra } from "../../mastra";
-import { resourceId, userContext } from "../../state";
+import { resourceId, save, userContext } from "../../state";
 import { ownerId } from "../config";
+import { interactionSource } from "../context";
 import { splitReply, textMessage } from "../messages";
 import { standalone } from "../run-control";
 
@@ -36,6 +37,7 @@ export class AiCommand extends Command {
     }
 
     await interaction.deferReply();
+    save(interactionSource(interaction));
     const controller = new AbortController();
     standalone.add(controller);
     const abortSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]);

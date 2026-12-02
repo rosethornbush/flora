@@ -60,6 +60,7 @@ export class MessageCreateListener extends Listener {
           `Source: https://discord.com/channels/${message.reference.guildId || "@me"}/${message.reference.channelId}/${message.reference.messageId}`,
         snapshot.content,
         `Sent: ${snapshot.createdAt?.toISOString() || "unknown"}`,
+        `Edited: ${snapshot.editedAt?.toISOString() || "not supplied"}`,
         ...snapshot.embeds.flatMap((embed) => [
           embed.author?.name,
           embed.title,
@@ -166,11 +167,18 @@ export class MessageCreateListener extends Listener {
             "Send at most four attachments per message, including the replied-to message.",
           );
         let text = [message.content, referenceContext, ...forwarded].filter(Boolean).join("\n\n");
+        let ownerText = message.content;
         if (audio.length) {
           const transcripts = await Promise.all(
             audio.map((attachment) => transcribeAudio(attachment, signal)),
           );
           text = [text, ...transcripts].filter(Boolean).join("\n\n");
+          ownerText = [
+            ownerText,
+            ...transcripts.filter((_text, index) => message.attachments.has(audio[index].id)),
+          ]
+            .filter(Boolean)
+            .join("\n\n");
         }
         if (signal.aborted) return;
         const waiting = runs()
@@ -190,11 +198,17 @@ export class MessageCreateListener extends Listener {
           );
         if (
           waiting.length === 1 &&
-          text.trim() &&
+          ownerText.trim() &&
           attachments.every((attachment) => audio.includes(attachment))
         ) {
           started = true;
-          await resumeAnswer(waiting[0].id, text, signal, waiting[0].pending.toolCallId);
+          await resumeAnswer(
+            waiting[0].id,
+            ownerText,
+            signal,
+            waiting[0].pending.toolCallId,
+            source,
+          );
           return;
         }
         if (waiting.length > 1 && text.trim()) {
@@ -224,7 +238,7 @@ export class MessageCreateListener extends Listener {
         if (signal.aborted) return;
         if (!text.trim() && !images.length) return;
         started = true;
-        await submitMessage(text || "Describe these images.", images, source);
+        await submitMessage(text || "Describe these files.", images, source, ownerText);
       } catch (error) {
         if (signal.aborted) return;
         this.container.logger.error(error);

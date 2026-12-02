@@ -3,6 +3,7 @@ import type { ModalSubmitInteraction } from "discord.js";
 
 import { getRun } from "../../state";
 import { ownerId } from "../config";
+import { interactionSource } from "../context";
 import { textMessage } from "../messages";
 import { answerRun } from "../runtime";
 
@@ -34,6 +35,11 @@ export class ModalsHandler extends InteractionHandler {
       return;
     }
     await interaction.reply(textMessage("Answer received.", true));
-    await answerRun(id, interaction.fields.getTextInputValue("answer"), question.toolCallId);
+    await answerRun(
+      id,
+      interaction.fields.getTextInputValue("answer"),
+      question.toolCallId,
+      interactionSource(interaction),
+    );
   }
 }

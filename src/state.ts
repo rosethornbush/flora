@@ -103,6 +103,7 @@ export const sourceSchema = z.object({
   url: z.string().optional(),
   runId: z.string().optional(),
   direction: z.enum(["incoming", "outgoing"]),
+  eventType: z.enum(["message", "interaction"]).optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;
 export const runSchema = z.object({
@@ -135,6 +136,7 @@ export const runSchema = z.object({
   source: sourceSchema.optional(),
   nativeRunIds: z.array(z.string()).default([]),
   updates: z.array(z.string()).default([]),
+  ownerMessages: z.array(z.object({ text: z.string(), source: sourceSchema })).default([]),
 });
 export const jobSchema = z.object({
   kind: z.literal("job"),
@@ -213,6 +215,11 @@ const recordSchema = z.discriminatedUnion("kind", [
 export type Run = z.infer<typeof runSchema>;
 export type Job = z.infer<typeof jobSchema>;
 export type Fact = z.infer<typeof factSchema>;
+export function ownerRequest(run: Run) {
+  return run.ownerMessages.length
+    ? run.ownerMessages.map((message) => message.text).join("\n\n")
+    : run.prompt;
+}
 type RecordValue = z.infer<typeof recordSchema>;
 
 export function save(value: Run): Run;

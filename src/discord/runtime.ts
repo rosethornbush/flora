@@ -16,6 +16,7 @@ import { todoistTools } from "../mastra/tools/todoist";
 import {
   facts,
   getRun,
+  ownerRequest,
   resourceId,
   runs,
   save,
@@ -96,7 +97,12 @@ export async function stopCurrent() {
   ))
     await cancelRun(run.id);
 }
-export async function submitMessage(prompt: string, images: Run["images"], source: Source) {
+export async function submitMessage(
+  prompt: string,
+  images: Run["images"],
+  source: Source,
+  ownerText = prompt,
+) {
   const thread = await getDmConversation();
   const previous = currentId
     ? getRun(currentId)
@@ -144,6 +150,7 @@ export async function submitMessage(prompt: string, images: Run["images"], sourc
           ...latest,
           prompt: `${latest.prompt}\n\nOwner follow-up (${source.sentAt}, ${source.url}):\n${prompt}`,
           images: [...latest.images, ...images],
+          ownerMessages: [...latest.ownerMessages, { text: ownerText, source }],
         });
         save({ ...source, runId: previous.id });
         return;
@@ -159,6 +166,7 @@ export async function submitMessage(prompt: string, images: Run["images"], sourc
     source,
     id,
     completedActions,
+    ownerText,
   }).catch((error) => container.logger.error(error));
   await active.get(id)?.ready;
 }
@@ -174,12 +182,14 @@ export async function runTurn(
     id = randomUUID(),
     foreground = true,
     source,
+    ownerText = prompt,
   }: {
     images?: Run["images"];
     completedActions?: Run["completedActions"];
     id?: string;
     foreground?: boolean;
     source?: Source;
+    ownerText?: string;
   } = {},
 ) {
   const run: Run = {
@@ -199,6 +209,7 @@ export async function runTurn(
     source,
     nativeRunIds: [],
     updates: [],
+    ownerMessages: source ? [{ text: ownerText, source }] : [],
   };
   save(run);
   return execute(run, undefined, foreground);
@@ -208,8 +219,9 @@ export async function answerRun(
   id: string,
   answer: string | string[] | boolean,
   toolCallId?: string,
+  source?: Source,
 ) {
-  return enqueue((signal) => resumeAnswer(id, answer, signal, toolCallId));
+  return enqueue((signal) => resumeAnswer(id, answer, signal, toolCallId, source));
 }
 
 export async function resumeGoogleRuns(channelId: string) {
@@ -241,6 +253,7 @@ export async function resumeAnswer(
   answer: string | string[] | boolean,
   signal?: AbortSignal,
   toolCallId?: string,
+  source?: Source,
 ) {
   // A visible prompt can arrive before Mastra finishes persisting its suspended snapshot.
   await active.get(id)?.finished;
@@ -259,6 +272,20 @@ export async function resumeAnswer(
     throw new Error("Use the approval buttons.");
   if (!approval && (answer === true || answer === false))
     throw new Error("Supply a question answer.");
+  if (source) {
+    save({ ...source, runId: run.id });
+    run.ownerMessages = [
+      ...run.ownerMessages,
+      {
+        text: approval
+          ? `Owner ${answer ? "approved" : "declined"} ONLY tool call ${selected.toolCallId}; no standing permission.`
+          : Array.isArray(answer)
+            ? answer.join(", ")
+            : String(answer),
+        source,
+      },
+    ];
+  }
   await finishQuestion(run.channelId, run.pending, true);
   if (signal?.aborted || getRun(id)?.status === "cancelled") return "Stopped.";
   const remaining = questions.filter((question) => question !== selected);
@@ -290,10 +317,11 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
   const requestContext = new RequestContext();
   for (const [key, value] of Object.entries({
     resourceId,
-    request: run.prompt,
+    request: ownerRequest(run),
     origin: run.origin,
     channelId: run.channelId,
     runId: run.id,
+    source: run.ownerMessages.at(-1)?.source || run.source,
   }))
     requestContext.set(key, value);
   const options = {
@@ -307,7 +335,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     hooks: {
       beforeToolCall: () => {
         const latest = getRun(run.id)!;
-        requestContext.set("request", latest.prompt);
+        requestContext.set("request", ownerRequest(latest));
         if (latest.status === "cancelled") throw new Error("Owner stopped this work.");
       },
       afterToolCall: ({ toolName, input, output, error }: ToolAfterHookContext) => {
@@ -644,9 +672,24 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
 async function learnProfile(run: Run, signal: AbortSignal) {
   if (signal.aborted) return;
   try {
+    const messages = run.ownerMessages.length
+      ? run.ownerMessages.map((message) => ({
+          id: message.source.id,
+          text: message.text,
+          sentAt: message.source.sentAt,
+          url: message.source.url || run.origin,
+        }))
+      : [
+          {
+            id: run.id,
+            text: run.prompt,
+            sentAt: new Date(run.createdAt).toISOString(),
+            url: run.origin,
+          },
+        ];
     const result = await mastra
       .getAgent("modeller")
-      .generate(JSON.stringify({ message: run.prompt, existingProfile: userContext() }), {
+      .generate(JSON.stringify({ messages, existingProfile: userContext() }), {
         maxSteps: 1,
         abortSignal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       });
@@ -656,7 +699,8 @@ async function learnProfile(run: Run, signal: AbortSignal) {
           .array(
             z.object({
               text: z.string().min(1).max(1000),
-              certainty: z.enum(["stated", "tentative"]),
+              certainty: z.literal("stated"),
+              sourceId: z.string(),
             }),
           )
           .max(3),
@@ -665,12 +709,15 @@ async function learnProfile(run: Run, signal: AbortSignal) {
     signal.throwIfAborted();
     const added: string[] = [];
     for (const fact of extracted.facts) {
+      const source = messages.find((message) => message.id === fact.sourceId);
+      if (!source) throw new Error("Profile extraction returned an unknown source.");
       if (facts().some((item) => item.text.toLowerCase() === fact.text.toLowerCase())) continue;
       save({
         kind: "fact",
         id: randomUUID(),
-        ...fact,
-        source: run.origin,
+        text: fact.text,
+        certainty: fact.certainty,
+        source: source.url,
         updatedAt: Date.now(),
         forgotten: false,
       });

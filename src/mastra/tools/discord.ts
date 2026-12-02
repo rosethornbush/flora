@@ -51,6 +51,15 @@ export const readDiscord = createTool({
     const owner = await container.client.users.fetch(process.env.DISCORD_OWNER_ID!);
     const channel = await owner.createDM();
     if (channel.id !== trusted.channelId) throw new Error("Owner DM required.");
+    const source = messageId ? getSource(messageId) : undefined;
+    if (source?.eventType === "interaction")
+      return {
+        source,
+        answer: source.runId
+          ? getRun(source.runId)?.ownerMessages.find((message) => message.source.id === source.id)
+              ?.text
+          : undefined,
+      };
     try {
       const messages = messageId
         ? [await channel.messages.fetch({ message: messageId, force: true })]
@@ -111,8 +120,9 @@ export const readDiscord = createTool({
     } catch (error) {
       if (!(error instanceof DiscordAPIError) || error.code !== 10008) throw error;
       const source = messageId ? getSource(messageId) : undefined;
-      if (source) save({ ...source, deletedAt: new Date().toISOString() });
-      return { unavailable: messageId };
+      if (source && source.eventType !== "interaction")
+        save({ ...source, deletedAt: new Date().toISOString() });
+      return { unavailable: messageId, replyTo: source?.replyTo };
     }
   },
 });

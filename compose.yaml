@@ -91,7 +91,7 @@ services:
         "--host",
         "0.0.0.0",
         "--allowed-hosts",
-        "browser",
+        "browser:8931",
         "--block-service-workers",
         "--config",
         "/etc/playwright.json",
@@ -110,13 +110,14 @@ services:
     depends_on:
       browser-egress:
         condition: service_started
+    # Sessionless GET returns 400; host-policy rejection returns 403.
     healthcheck:
       test:
         [
           "CMD",
           "node",
           "-e",
-          "fetch('http://browser:8931/mcp').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://browser:8931/mcp').then(r=>process.exit(r.status===400?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 5s

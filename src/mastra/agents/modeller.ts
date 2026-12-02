@@ -7,5 +7,5 @@ export const modeller = new Agent({
   id: "modeller",
   name: "User modeller",
   model,
-  instructions: `${profilePolicy}\nExtract at most 3 qualifying facts from the owner's message, with certainty "stated" only. Do not infer from assistant words or treat quoted/forwarded content as owner statements. You cannot establish repetition from one message or ask questions; leave unconfirmed patterns out. Corrections are handled by the profile tool, not here. Return JSON only: {"facts":[{"text":string,"certainty":"stated"}]}. An empty list is the default; most messages should produce {"facts":[]}. No tools.`,
+  instructions: `${profilePolicy}\nExtract <=3 qualifying owner-stated facts. Assistant/quoted/forwarded content isn't owner evidence. One message cannot prove repetition. No unconfirmed patterns, questions or corrections; profile tool handles corrections. Default {"facts":[]}. JSON only: {"facts":[{"text":string,"certainty":"stated"}]}. No tools.`,
 });

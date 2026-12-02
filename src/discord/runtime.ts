@@ -20,6 +20,7 @@ import { browserTools } from "../mastra/tools/browser";
 import { chatgptTools } from "../mastra/tools/chatgpt";
 import { outlineTools } from "../mastra/tools/outline";
 import { todoistTools } from "../mastra/tools/todoist";
+import { turnBudget } from "../mastra/turn-budget";
 import {
   facts,
   getRun,
@@ -382,6 +383,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
         if (!latest.nativeRunIds.includes(step.runId))
           save({ ...latest, nativeRunIds: [...latest.nativeRunIds, step.runId] });
       }
+      return turnBudget.prepareStep(step);
     },
     hooks: {
       beforeToolCall: ({ toolName, input }: ToolHookContext) => {
@@ -703,7 +705,8 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     }
     const latest = getRun(run.id) || run;
     const finalStep = result.steps.at(-1);
-    responseText = finalStep?.text.trim() || "No text response returned.";
+    responseText = finalStep?.text.trim() || "";
+    if (!responseText && !watch) throw new Error("Model ended without a final answer.");
     const checkResult = watch ? watchResultSchema.parse(result.object) : undefined;
     for (const source of finalStep?.sources || []) {
       if (

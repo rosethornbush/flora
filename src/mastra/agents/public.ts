@@ -6,6 +6,7 @@ import { voice } from "../prompts";
 import { logToolFailure } from "../tool-errors";
 import { weather } from "../tools/weather";
 import { webSearch } from "../tools/web";
+import { turnBudget } from "../turn-budget";
 
 export const publicAgent = new Agent({
   id: "flora-public",
@@ -17,5 +18,5 @@ export const publicAgent = new Agent({
   tools: { web_search: webSearch, weather },
   inputProcessors: [pii],
   outputProcessors: [pii],
-  defaultOptions: { maxSteps: 15 },
+  defaultOptions: turnBudget,
 });

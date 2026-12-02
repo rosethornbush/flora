@@ -12,6 +12,7 @@ import { messageOwner, readDiscord } from "../tools/discord";
 import { manageJobs, profile } from "../tools/personal";
 import { weather } from "../tools/weather";
 import { webSearch } from "../tools/web";
+import { turnBudget } from "../turn-budget";
 import { researcher } from "./researcher";
 
 export const agent = new Agent({
@@ -47,7 +48,7 @@ ask_user: consequential ambiguity/decisions; confirm inferred recurring preferen
   agents: { researcher },
   backgroundTasks: { tools: { researcher: { enabled: true, timeoutMs: 600_000 } } },
   defaultOptions: {
-    maxSteps: 15,
+    ...turnBudget,
     delegation: { messageFilter: () => [], hookErrorStrategy: "throw" },
   },
   memory,

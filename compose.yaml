@@ -124,7 +124,7 @@ services:
 
   browser-egress:
     image: ubuntu/squid@sha256:51e524f1b8c72b5ce15c288ba0b1618771cee09dc1a317b0dd7d81dc4f441312
-    entrypoint: [/usr/sbin/squid]
+    entrypoint: [/usr/sbin/squid-gnutls]
     command: ["-N", "-f", "/etc/squid/squid.conf"]
     restart: unless-stopped
     read_only: true

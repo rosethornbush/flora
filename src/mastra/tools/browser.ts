@@ -11,7 +11,7 @@ export const browser = process.env.FLORA_BROWSER_URL
         browser: {
           url: new URL(process.env.FLORA_BROWSER_URL),
           connectTimeout: 30000,
-          allowedHosts: [new URL(process.env.FLORA_BROWSER_URL).hostname],
+          allowedHosts: [new URL(process.env.FLORA_BROWSER_URL).host],
           requireToolApproval: false,
         },
       },

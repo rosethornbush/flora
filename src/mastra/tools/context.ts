@@ -1,7 +1,7 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 
-import { readMac } from "../../discord/mac-client";
+import { readMac } from "../../mac/client";
 import { macChatSchema, macMessageSchema } from "../../mac/protocol";
 import { events, getCursor, locations, save } from "../../state";
 import { needsApproval } from "../agents/judge";

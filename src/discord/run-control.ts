@@ -1,4 +1,3 @@
-import { mastra } from "../mastra";
 import { getJob, getRun, resourceId, save } from "../state";
 import { finishQuestion } from "./delivery";
 
@@ -16,6 +15,7 @@ export const active = new Map<
 >();
 
 export async function cancelRun(id: string) {
+  const { mastra } = await import("../mastra");
   const run = getRun(id);
   if (!run || !["running", "waiting", "cancelled"].includes(run.status)) return false;
   save({ ...run, status: "cancelled", pending: undefined, queuedQuestions: [] });

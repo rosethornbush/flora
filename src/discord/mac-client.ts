@@ -3,24 +3,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { container } from "@sapphire/framework";
 import { z } from "zod";
 
+import { readMac } from "../mac/client";
 import { macEventSchema, macMessageSchema } from "../mac/protocol";
 import { getCursor, getSource, save, sources } from "../state";
 import { receiveCommunication } from "./communications";
-
-export async function readMac(path: string, signal?: AbortSignal) {
-  if (!process.env.FLORA_MAC_URL || !process.env.FLORA_MAC_TOKEN)
-    throw new Error("Mac companion not configured.");
-  const url = new URL(path, process.env.FLORA_MAC_URL);
-  if (url.protocol !== "https:" || url.username || url.password)
-    throw new Error("Mac companion requires private HTTPS.");
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${process.env.FLORA_MAC_TOKEN}` },
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(20000)]),
-    redirect: "error",
-  });
-  if (!response.ok) throw new Error(`Mac companion unavailable (${response.status}).`);
-  return response.json();
-}
 
 export async function watchMac(signal: AbortSignal) {
   if (!process.env.FLORA_MAC_URL || !process.env.FLORA_MAC_TOKEN) return;

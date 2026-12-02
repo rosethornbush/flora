@@ -25,7 +25,7 @@ import {
 } from "../state";
 import { deliver, editMessage, finishQuestion } from "./delivery";
 import { splitReply, textMessage } from "./messages";
-import { active, cancelRun } from "./run-control";
+import { active, cancelRun, standalone } from "./run-control";
 
 const agent = mastra.getAgent("agent");
 let pending: Promise<unknown> = Promise.resolve();
@@ -86,6 +86,7 @@ async function resolveDmConversation() {
   );
 }
 export async function stopCurrent() {
+  for (const controller of standalone) controller.abort();
   queueVersion++;
   queuedController?.abort();
   void stopProfileLearning();

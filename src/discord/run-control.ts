@@ -2,6 +2,8 @@ import { mastra } from "../mastra";
 import { getJob, getRun, resourceId, save } from "../state";
 import { finishQuestion } from "./delivery";
 
+export const standalone = new Set<AbortController>();
+
 export const active = new Map<
   string,
   {

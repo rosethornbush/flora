@@ -5,6 +5,7 @@ import { agent } from "./agents/agent";
 import { judge } from "./agents/judge";
 import { modeller } from "./agents/modeller";
 import { publicAgent } from "./agents/public";
+import { publicContext, publicPrivacy } from "./agents/public-context";
 import { researcher } from "./agents/researcher";
 import { storage } from "./storage";
 import { chatgptTools } from "./tools/chatgpt";
@@ -18,7 +19,7 @@ import { weather } from "./tools/weather";
 import { webSearch } from "./tools/web";
 
 export const mastra = new Mastra({
-  agents: { agent, judge, researcher, modeller, publicAgent },
+  agents: { agent, judge, researcher, modeller, publicAgent, publicContext, publicPrivacy },
   tools: {
     directions,
     message_owner: messageOwner,

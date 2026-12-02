@@ -1,10 +1,12 @@
 import { Command } from "@sapphire/framework";
 import { ApplicationIntegrationType, InteractionContextType } from "discord.js";
+import { z } from "zod";
 
 import { mastra } from "../../mastra";
+import { resourceId, userContext } from "../../state";
 import { ownerId } from "../config";
 import { splitReply, textMessage } from "../messages";
-import { enqueue } from "../runtime";
+import { standalone } from "../run-control";
 
 export class AiCommand extends Command {
   override registerApplicationCommands(registry: Command.Registry) {
@@ -34,21 +36,57 @@ export class AiCommand extends Command {
     }
 
     await interaction.deferReply();
-    const result = await enqueue(async (signal) => {
+    const controller = new AbortController();
+    standalone.add(controller);
+    const abortSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]);
+    try {
       const prompt = interaction.options.getString("prompt", true);
-      try {
-        const response = await mastra.getAgent("publicAgent").generate(prompt, {
-          abortSignal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
-        });
-        if (response.tripwire) return "Could not complete the privacy check. Try again.";
-        const text = response.text || "No text response returned.";
-        const [first, ...rest] = splitReply(text);
-        return rest.length ? `${first}...` : first;
-      } catch (error) {
-        if (signal.aborted) return "Stopped.";
-        throw error;
-      }
-    });
-    await interaction.editReply(textMessage(result || "Stopped."));
+      const memoryStore = await mastra.getStorage()!.getStore("memory");
+      const privateMemory = {
+        profile: userContext(),
+        workingMemory: (await memoryStore!.getResourceById({ resourceId }))?.workingMemory,
+      };
+      const checkPrivacy = async (candidate: string) => {
+        const checked = await mastra
+          .getAgent("publicPrivacy")
+          .generate(JSON.stringify({ prompt, privateMemory, candidate }), {
+            abortSignal,
+            maxSteps: 1,
+          });
+        if (!z.object({ safe: z.boolean() }).parse(JSON.parse(checked.text)).safe)
+          throw new Error("Public privacy check failed.");
+      };
+      const selected = await mastra
+        .getAgent("publicContext")
+        .generate(JSON.stringify({ prompt, privateMemory }), { abortSignal, maxSteps: 1 });
+      const { context: safeContext } = z
+        .object({ context: z.string().max(1500) })
+        .parse(JSON.parse(selected.text));
+      await checkPrivacy(safeContext);
+      const response = await mastra.getAgent("publicAgent").generate(
+        JSON.stringify({
+          prompt,
+          safeContext,
+          sentAt: interaction.createdAt.toISOString(),
+        }),
+        { abortSignal },
+      );
+      if (response.tripwire) throw new Error("Public privacy check failed.");
+      const text = response.text || "No text response returned.";
+      await checkPrivacy(text);
+      const [first, ...rest] = splitReply(text);
+      await interaction.editReply(textMessage(rest.length ? `${first}...` : first));
+    } catch (error) {
+      this.container.logger.error(error);
+      await interaction.editReply(
+        textMessage(
+          controller.signal.aborted
+            ? "Stopped."
+            : "Could not complete the privacy check. Try again.",
+        ),
+      );
+    } finally {
+      standalone.delete(controller);
+    }
   }
 }

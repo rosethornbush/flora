@@ -1,0 +1,13 @@
+{
+  "browser": {
+    "isolated": true,
+    "launchOptions": {
+      "proxy": { "server": "http://browser-egress:3128", "bypass": "<-loopback>" },
+      "args": ["--disable-quic"]
+    }
+  },
+  "capabilities": ["core"],
+  "webmcp": false,
+  "imageResponses": "omit",
+  "timeouts": { "action": 10000, "navigation": 45000, "idle": 60000 }
+}

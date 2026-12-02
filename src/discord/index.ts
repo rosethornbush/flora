@@ -6,6 +6,7 @@ import { Events, GatewayIntentBits, Partials } from "discord.js";
 import { mastra } from "../mastra";
 import { completeGoogleLogin } from "../mastra/google-client";
 import { completeTodoistLogin, stopTodoistLogin } from "../mastra/todoist-client";
+import { browser } from "../mastra/tools/browser";
 import { chatgpt } from "../mastra/tools/chatgpt";
 import { outline } from "../mastra/tools/outline";
 import { todoist, todoistTools, refreshTodoistTools } from "../mastra/tools/todoist";
@@ -80,6 +81,7 @@ for (const signal of ["SIGINT", "SIGTERM"])
     await stopProfileLearning();
     await mastra.shutdown();
     await chatgpt.disconnect();
+    await browser?.disconnect();
     await outline?.disconnect();
     await todoist?.disconnect();
     await client.destroy();

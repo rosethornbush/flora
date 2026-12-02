@@ -1,5 +1,6 @@
 import { ToolSearchProcessor, type ToolSearchProcessorOptions } from "@mastra/core/processors";
 
+import { browserTools } from "../tools/browser";
 import { chatgptTools } from "../tools/chatgpt";
 import { directions } from "../tools/directions";
 import { googleTools } from "../tools/google";
@@ -25,6 +26,7 @@ export function getToolSearch() {
       ...outlineTools,
       ...todoistTools,
       ...googleTools,
+      ...browserTools,
     } as ToolSearchProcessorOptions["tools"],
     search: { topK: 3, autoLoad: true },
     storage: "context",

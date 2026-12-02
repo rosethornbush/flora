@@ -2,6 +2,7 @@ import { Mastra } from "@mastra/core/mastra";
 import { askUserTool } from "@mastra/core/tools";
 
 import { agent } from "./agents/agent";
+import { browserSafety } from "./agents/browser-safety";
 import { judge } from "./agents/judge";
 import { modeller } from "./agents/modeller";
 import { publicAgent } from "./agents/public";
@@ -9,6 +10,7 @@ import { publicContext, publicPrivacy } from "./agents/public-context";
 import { researcher } from "./agents/researcher";
 import { triager } from "./agents/triager";
 import { storage } from "./storage";
+import { browserTools } from "./tools/browser";
 import { chatgptTools } from "./tools/chatgpt";
 import { deviceContext, readMessages, readNotifications } from "./tools/context";
 import { directions } from "./tools/directions";
@@ -30,6 +32,7 @@ export const mastra = new Mastra({
     publicContext,
     publicPrivacy,
     triager,
+    browserSafety,
   },
   tools: {
     directions,
@@ -47,6 +50,7 @@ export const mastra = new Mastra({
     ...outlineTools,
     ...todoistTools,
     ...googleTools,
+    ...browserTools,
   },
   backgroundTasks: {
     enabled: true,

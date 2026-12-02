@@ -1,0 +1,72 @@
+services:
+  flora:
+    environment:
+      FLORA_BROWSER_URL: http://browser:8931/mcp
+    networks:
+      - default
+      - browser-control
+    depends_on:
+      browser:
+        condition: service_healthy
+
+  browser:
+    image: mcr.microsoft.com/playwright/mcp@sha256:2dfc17e08e8db54678ec965ce9ffb4100be0aa68135774d761bac9035ceb6668
+    init: true
+    restart: unless-stopped
+    command:
+      [
+        "--port",
+        "8931",
+        "--host",
+        "0.0.0.0",
+        "--allowed-hosts",
+        "browser",
+        "--block-service-workers",
+        "--config",
+        "/etc/playwright.json",
+      ]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    shm_size: 256m
+    tmpfs:
+      - /tmp
+      - /home/node:uid=1000,gid=1000,mode=0700
+    volumes:
+      - ./deploy/browser.json:/etc/playwright.json:ro
+    networks:
+      - browser-control
+    depends_on:
+      browser-egress:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://browser:8931/mcp').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  browser-egress:
+    image: ubuntu/squid@sha256:51e524f1b8c72b5ce15c288ba0b1618771cee09dc1a317b0dd7d81dc4f441312
+    entrypoint: [/usr/sbin/squid]
+    command: ["-N", "-f", "/etc/squid/squid.conf"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes:
+      - ./deploy/browser-proxy.conf:/etc/squid/squid.conf:ro
+    networks:
+      - browser-control
+      - browser-egress
+
+networks:
+  browser-control:
+    internal: true
+  browser-egress:

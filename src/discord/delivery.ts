@@ -1,15 +1,26 @@
 import { container } from "@sapphire/framework";
 import { DiscordAPIError } from "discord.js";
 
-import { getSource, save, type Run } from "../state";
+import { getRun, getSource, save, type Run } from "../state";
 import { pendingMessage, splitReply, textMessage } from "./messages";
 
 export async function deliver(channelId: string, text: string, run?: Run, runId = run?.id) {
   const channel = await container.client.channels.fetch(channelId);
   if (!channel?.isSendable()) throw new Error("Discord channel is unavailable.");
   let id = "";
+  const context = run || (runId ? getRun(runId) : undefined);
+  const parent = context?.ownerMessages.at(-1)?.source || context?.source;
+  const parentId =
+    parent?.provider === "discord" && parent.channelId === channelId
+      ? parent.eventType === "interaction"
+        ? parent.replyTo
+        : parent.id
+      : undefined;
   for (const chunk of run ? [""] : splitReply(text)) {
-    const message = await channel.send(run ? pendingMessage(run) : textMessage(chunk));
+    const message = await channel.send({
+      ...(run ? pendingMessage(run) : textMessage(chunk)),
+      reply: parentId ? { messageReference: parentId, failIfNotExists: false } : undefined,
+    });
     id = message.id;
     save({
       kind: "source",
@@ -21,6 +32,7 @@ export async function deliver(channelId: string, text: string, run?: Run, runId 
       receivedAt: new Date().toISOString(),
       url: message.url,
       runId,
+      replyTo: message.reference?.messageId,
       direction: "outgoing",
     });
   }

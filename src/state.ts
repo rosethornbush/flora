@@ -106,6 +106,8 @@ export const sourceSchema = z.object({
   jobId: z.string().optional(),
   direction: z.enum(["incoming", "outgoing"]),
   eventType: z.enum(["message", "interaction"]).optional(),
+  partIndex: z.number().int().nonnegative().optional(),
+  timeBasis: z.enum(["source", "received", "observed"]).optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;
 export const watchResultSchema = z.object({
@@ -142,7 +144,15 @@ export const runSchema = z.object({
   approvalReason: z.string().optional(),
   source: sourceSchema.optional(),
   nativeRunIds: z.array(z.string()).default([]),
-  updates: z.array(z.string()).default([]),
+  updates: z
+    .array(
+      z.object({
+        text: z.string(),
+        status: z.enum(["sending", "sent", "uncertain"]),
+        messageId: z.string().optional(),
+      }),
+    )
+    .default([]),
   ownerMessages: z.array(z.object({ text: z.string(), source: sourceSchema })).default([]),
   silent: z.boolean().default(false),
   readOnly: z.boolean().default(false),
@@ -203,6 +213,7 @@ export const eventSchema = z.object({
   messageId: z.string().optional(),
   catchup: z.boolean().default(false),
   relatedSources: z.array(sourceSchema).default([]),
+  messageIds: z.array(z.string()).default([]),
 });
 export const locationSchema = z.object({
   kind: z.literal("location"),
@@ -290,6 +301,15 @@ export function getRun(id: string) {
   return row
     ? runSchema.parse(JSON.parse(String(row.data)))
     : runs().find((run) => run.nativeRunIds.includes(id));
+}
+
+export function getWaitingRun(threadId: string) {
+  const row = db
+    .prepare(
+      "SELECT data FROM flora_state WHERE kind='run' AND owner=? AND json_extract(data,'$.threadId')=? AND json_extract(data,'$.status')='waiting' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get(resourceId, threadId);
+  return row ? runSchema.parse(JSON.parse(String(row.data))) : undefined;
 }
 
 export function sources() {

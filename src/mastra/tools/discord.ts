@@ -3,6 +3,7 @@ import { container } from "@sapphire/framework";
 import { ChannelType, DiscordAPIError } from "discord.js";
 import { z } from "zod";
 
+import { redactLoginLinks } from "../../discord/context";
 import { deliver } from "../../discord/delivery";
 import { getEvent, getRun, getSource, runs, save } from "../../state";
 import { trustedContext } from "./personal";
@@ -20,12 +21,30 @@ export const messageOwner = createTool({
       throw new Error("Owner DM required.");
     const run = getRun(trusted.runId);
     if (!run || run.status === "cancelled") throw new Error("Work is no longer active.");
-    if (run.updates.includes(text)) return { deliveredPreviously: true };
+    const prior = run.updates.find((update) => update.text === text);
+    if (prior) return { status: prior.status, messageId: prior.messageId, previousAttempt: true };
     context.abortSignal?.throwIfAborted();
-    const messageId = await deliver(channel.id, text, undefined, run.id);
-    const latest = getRun(run.id)!;
-    save({ ...latest, updates: [...latest.updates, text] });
-    return { messageId, sentAt: getSource(messageId)?.sentAt };
+    save({ ...run, updates: [...run.updates, { text, status: "sending" }] });
+    try {
+      const messageId = await deliver(channel.id, text, undefined, run.id);
+      const latest = getRun(run.id)!;
+      save({
+        ...latest,
+        updates: latest.updates.map((update) =>
+          update.text === text ? { ...update, status: "sent", messageId } : update,
+        ),
+      });
+      return { status: "sent", messageId, sentAt: getSource(messageId)?.sentAt };
+    } catch (error) {
+      const latest = getRun(run.id)!;
+      save({
+        ...latest,
+        updates: latest.updates.map((update) =>
+          update.text === text ? { ...update, status: "uncertain" } : update,
+        ),
+      });
+      throw error;
+    }
   },
 });
 
@@ -76,6 +95,7 @@ export const readDiscord = createTool({
           )
           .map((message) => {
             const source = getSource(message.id);
+            const event = source?.eventId ? getEvent(source.eventId) : undefined;
             return {
               id: message.id,
               channelId: channel.id,
@@ -97,7 +117,14 @@ export const readDiscord = createTool({
                 contentType: attachment.contentType,
               })),
               runId: source?.runId,
-              notification: source?.eventId ? getEvent(source.eventId)?.relatedSources : undefined,
+              eventId: source?.eventId,
+              notification: event
+                ? {
+                    source: event.source,
+                    relatedSources: event.relatedSources,
+                    status: event.status,
+                  }
+                : undefined,
             };
           }),
         nextBefore: messageId ? undefined : messages.at(-1)?.id,
@@ -113,10 +140,7 @@ export const readDiscord = createTool({
               }))
           : [],
       };
-      return JSON.stringify(result).replace(
-        /https?:\/\/(?:accounts\.google\.com|auth\.openai\.com|todoist\.com\/oauth|127\.0\.0\.1:5534\/oauth\/callback)[^\s"<>]*/gi,
-        "[login URL omitted]",
-      );
+      return redactLoginLinks(JSON.stringify(result));
     } catch (error) {
       if (!(error instanceof DiscordAPIError) || error.code !== 10008) throw error;
       const source = messageId ? getSource(messageId) : undefined;

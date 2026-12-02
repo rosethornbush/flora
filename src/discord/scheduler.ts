@@ -43,6 +43,7 @@ function queueJobUpdate(job: Job, text: string, messageId?: string) {
     summary: text,
     catchup: false,
     relatedSources: job.source ? [job.source] : [],
+    messageIds: messageId ? [messageId] : [],
   });
   const delivered = messageId ? getSource(messageId) : undefined;
   if (delivered) save({ ...delivered, eventId: id });

@@ -27,6 +27,7 @@ export const readNotifications = createTool({
       relatedSources: event.relatedSources,
       summary: event.summary,
       messageId: event.messageId,
+      messageIds: event.messageIds,
       error: event.error,
     })),
 });

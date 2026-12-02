@@ -151,6 +151,7 @@ async function readUpdates(account: string) {
         receivedAt: new Date().toISOString(),
         url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#inbox/${messageId}`,
         direction: "incoming",
+        timeBasis: "received",
       },
       JSON.stringify({ account, headers, body }),
       Date.now() - Date.parse(sentAt) > 5 * 60_000,

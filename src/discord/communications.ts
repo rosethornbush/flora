@@ -5,10 +5,15 @@ import { container } from "@sapphire/framework";
 import { z } from "zod";
 
 import { mastra } from "../mastra";
+import { memory } from "../mastra/memory";
 import {
   events,
   getEvent,
   getSource,
+  getJob,
+  getRun,
+  getWaitingRun,
+  markDelivered,
   resourceId,
   save,
   sources,
@@ -16,7 +21,9 @@ import {
   userContext,
   type Source,
 } from "../state";
-import { textMessage } from "./messages";
+import { sourceContext } from "./context";
+import { splitReply, textMessage } from "./messages";
+import { active } from "./run-control";
 import { getDmConversation } from "./runtime";
 
 export function receiveCommunication(source: Source, body: string, catchup = false) {
@@ -31,6 +38,7 @@ export function receiveCommunication(source: Source, body: string, catchup = fal
     status: "pending",
     catchup,
     relatedSources: [],
+    messageIds: [],
   });
 }
 
@@ -45,8 +53,8 @@ export async function rememberNotification(
     type: "notification",
     id: `notification:${id}`,
     tagName: "owner-notification",
-    createdAt: messageId ? getSource(messageId)?.sentAt : new Date(),
-    contents: text,
+    createdAt: new Date(),
+    contents: `[${sourceContext(source)}; event=${id}; discordSent=${messageId ? getSource(messageId)?.sentAt || "unknown" : "unknown"}]\n${text}`,
     attributes: {
       sourceId: source.id,
       provider: source.provider,
@@ -54,16 +62,41 @@ export async function rememberNotification(
       sourceChannelId: source.channelId,
       sourceUrl: source.url,
       messageId,
+      timeBasis: source.timeBasis,
     },
+    metadata: { messageIds: getEvent(id)?.messageIds || (messageId ? [messageId] : []) },
   });
-  const result = mastra.getAgent("agent").sendSignal(signal, {
-    resourceId,
-    threadId: thread.id,
-    ifActive: { behavior: "persist" },
-    ifIdle: { behavior: "persist" },
+  await memory.saveMessages({
+    messages: [signal.toDBMessage({ resourceId, threadId: thread.id })],
   });
-  await result.accepted;
-  await result.persisted;
+}
+
+let recording: Promise<void> | undefined;
+export function recordNotifications(signal?: AbortSignal) {
+  if (recording) return recording;
+  recording = (async () => {
+    const thread = await getDmConversation();
+    if (
+      [...active.keys()].some((id) => getRun(id)?.threadId === thread.id) ||
+      getWaitingRun(thread.id) ||
+      mastra.getAgent("agent").getActiveThreadRunId({ resourceId, threadId: thread.id })
+    )
+      return;
+    for (const event of events("recording")) {
+      if (signal?.aborted) return;
+      await rememberNotification(
+        event.summary!,
+        event.id,
+        event.source,
+        event.messageIds[0] || event.messageId,
+      );
+      save({ ...event, status: "delivered" });
+      if (event.source.provider === "background") markDelivered(event.source.id);
+    }
+  })().finally(() => {
+    recording = undefined;
+  });
+  return recording;
 }
 
 let processing: Promise<void> | undefined;
@@ -76,24 +109,40 @@ export function processCommunications(signal: AbortSignal) {
 }
 
 async function processPending(signal: AbortSignal) {
+  await recordNotifications(signal);
   const ordinary = events("pending", 25);
   const digests = ordinary.length ? [] : events("digest", 101);
   const pending = ordinary.length ? ordinary : digests.slice(0, 100);
-  const ready = [...events("ready"), ...events("sending"), ...events("recording")];
+  const ready = [...events("ready"), ...events("sending")];
   if (!pending.length && !ready.length) return;
   const owner = await container.client.users.fetch(process.env.DISCORD_OWNER_ID!);
   const channel = await owner.createDM();
   for (const event of ready) {
     if (signal.aborted) return;
-    const nonce = createHash("sha256").update(event.id).digest("hex").slice(0, 24);
-    if (event.status === "recording") {
-      await rememberNotification(event.summary!, event.id, event.source, event.messageId);
-      save({ ...event, status: "delivered" });
+    if (
+      (event.source.runId && getRun(event.source.runId)?.status === "cancelled") ||
+      (event.source.jobId && getJob(event.source.jobId)?.status === "cancelled")
+    ) {
+      save({ ...event, status: "ignored", body: undefined });
       continue;
     }
+    const text = `${event.summary}\n-# ${event.source.provider} · ${event.source.timeBasis === "observed" ? "observed " : event.source.timeBasis === "received" ? "received " : ""}<t:${Math.floor(Date.parse(event.source.sentAt) / 1000)}:f>${event.source.url ? ` · [source](<${event.source.url}>)` : ""}`;
+    const parts = splitReply(text);
+    const messageIds = [...event.messageIds];
+    const nonce = createHash("sha256")
+      .update(`${event.id}:${messageIds.length}`)
+      .digest("hex")
+      .slice(0, 24);
     if (event.status === "sending") {
+      if (messageIds.length >= parts.length) {
+        save({ ...event, status: "recording" });
+        continue;
+      }
       const recorded = sources().find(
-        (source) => source.eventId === event.id && source.direction === "outgoing",
+        (source) =>
+          source.eventId === event.id &&
+          source.partIndex === messageIds.length &&
+          source.direction === "outgoing",
       );
       const prior = recorded
         ? undefined
@@ -111,11 +160,19 @@ async function processPending(signal: AbortSignal) {
           receivedAt: new Date().toISOString(),
           url: prior.url,
           eventId: event.id,
+          partIndex: messageIds.length,
           direction: "outgoing",
         });
       const recoveredId = recorded?.id || prior?.id;
       if (recoveredId) {
-        save({ ...event, status: "recording", messageId: recoveredId, body: undefined });
+        messageIds.push(recoveredId);
+        save({
+          ...event,
+          status: messageIds.length >= parts.length ? "recording" : "ready",
+          messageId: recoveredId,
+          messageIds,
+          body: undefined,
+        });
       } else
         save({
           ...event,
@@ -125,28 +182,64 @@ async function processPending(signal: AbortSignal) {
         });
       continue;
     }
-    save({ ...event, status: "sending" });
-    const text = `${event.summary}\n-# ${event.source.provider} · <t:${Math.floor(Date.parse(event.source.sentAt) / 1000)}:f>${event.source.url ? ` · [source](<${event.source.url}>)` : ""}`;
     try {
-      const message = await channel.send({ ...textMessage(text), nonce, enforceNonce: true });
+      let stopped = false;
+      for (let index = messageIds.length; index < parts.length; index++) {
+        if (
+          signal.aborted ||
+          (event.source.runId && getRun(event.source.runId)?.status === "cancelled") ||
+          (event.source.jobId && getJob(event.source.jobId)?.status === "cancelled")
+        ) {
+          stopped = true;
+          break;
+        }
+        save({ ...event, status: "sending", messageIds, messageId: messageIds.at(-1) });
+        const partNonce = createHash("sha256")
+          .update(`${event.id}:${index}`)
+          .digest("hex")
+          .slice(0, 24);
+        const parentId =
+          event.source.provider === "discord"
+            ? event.source.id
+            : event.relatedSources.find(
+                (source) => source.provider === "discord" && source.channelId === channel.id,
+              )?.id;
+        const message = await channel.send({
+          ...textMessage(parts[index]),
+          nonce: partNonce,
+          enforceNonce: true,
+          reply: parentId ? { messageReference: parentId, failIfNotExists: false } : undefined,
+        });
+        save({
+          kind: "source",
+          provider: "discord",
+          id: message.id,
+          channelId: channel.id,
+          authorId: message.author.id,
+          sentAt: message.createdAt.toISOString(),
+          receivedAt: new Date().toISOString(),
+          url: message.url,
+          eventId: event.id,
+          partIndex: index,
+          replyTo: message.reference?.messageId,
+          direction: "outgoing",
+        });
+        messageIds.push(message.id);
+        save({ ...event, status: "ready", messageId: message.id, messageIds, body: undefined });
+      }
       save({
-        kind: "source",
-        provider: "discord",
-        id: message.id,
-        channelId: channel.id,
-        authorId: message.author.id,
-        sentAt: message.createdAt.toISOString(),
-        receivedAt: new Date().toISOString(),
-        url: message.url,
-        eventId: event.id,
-        direction: "outgoing",
+        ...event,
+        status: stopped ? (signal.aborted ? "ready" : "ignored") : "recording",
+        messageId: messageIds.at(-1),
+        messageIds,
+        body: undefined,
       });
-      save({ ...event, status: "recording", messageId: message.id, body: undefined });
     } catch (error) {
       save({
         ...event,
         status: "failed",
         body: undefined,
+        messageIds,
         error: "Delivery may have happened; review before retrying.",
       });
       throw error;

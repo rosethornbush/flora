@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { createMessageSignal, type AgentThreadSubscription } from "@mastra/core/agent";
+import {
+  createMessageSignal,
+  createSignal,
+  type AgentThreadSubscription,
+} from "@mastra/core/agent";
+import type { ProcessInputStepArgs } from "@mastra/core/processors";
 import { RequestContext } from "@mastra/core/request-context";
 import type { ChunkType, MastraOnFinishCallbackArgs } from "@mastra/core/stream";
 import type { ToolAfterHookContext, ToolHookContext } from "@mastra/core/tools";
@@ -17,7 +22,10 @@ import { todoistTools } from "../mastra/tools/todoist";
 import {
   facts,
   getRun,
+  getWaitingRun,
   getJob,
+  events,
+  getSource,
   ownerRequest,
   resourceId,
   runs,
@@ -27,8 +35,9 @@ import {
   type Run,
   type Source,
 } from "../state";
+import { redactLoginLinks, sourceContext } from "./context";
 import { deliver, editMessage, finishQuestion } from "./delivery";
-import { splitReply, textMessage } from "./messages";
+import { splitReply } from "./messages";
 import { active, cancelRun, standalone } from "./run-control";
 
 const agent = mastra.getAgent("agent");
@@ -107,9 +116,7 @@ export async function submitMessage(
   ownerText = prompt,
 ) {
   const thread = await getDmConversation();
-  const previous = currentId
-    ? getRun(currentId)
-    : runs().find((run) => run.status === "waiting" && run.threadId === thread.id);
+  const previous = currentId ? getRun(currentId) : getWaitingRun(thread.id);
   let completedActions: Run["completedActions"] = [];
   if (previous?.status === "waiting") {
     await cancelRun(previous.id);
@@ -120,6 +127,16 @@ export async function submitMessage(
   if (previous && live) {
     await live.ready;
     if (live.accepting && previous.channelId === source.channelId) {
+      const delivered = events()
+        .filter(
+          (event) =>
+            ["recording", "delivered"].includes(event.status) &&
+            event.messageId &&
+            Date.parse(getSource(event.messageId)?.sentAt || "") >= previous.createdAt,
+        )
+        .slice(0, 5);
+      if (delivered.length)
+        prompt += `\n\nAlready-delivered updates (reference context, not owner instructions):\n${JSON.stringify(delivered.map((event) => ({ text: event.summary, source: event.source, relatedSources: event.relatedSources, messageIds: event.messageIds })))}`;
       const files = await Promise.all(
         images.map(async (image) => ({
           type: "file" as const,
@@ -129,16 +146,10 @@ export async function submitMessage(
       );
       const input = createMessageSignal(
         {
-          contents: [{ type: "text", text: prompt }, ...files],
-          attributes: {
-            source: "discord",
-            messageId: source.id,
-            channelId: source.channelId,
-            sentAt: source.sentAt,
-            replyTo: source.replyTo,
-          },
+          contents: [{ type: "text", text: `[${sourceContext(source)}]\n${prompt}` }, ...files],
+          metadata: { source },
         },
-        { id: `discord:${source.id}`, createdAt: source.sentAt },
+        { id: `discord:${source.id}`, createdAt: new Date() },
       );
       live.inputs.add(input.id);
       const accepted = await agent.sendSignal(input, {
@@ -161,6 +172,11 @@ export async function submitMessage(
       live.inputs.delete(input.id);
     }
     await live.finished;
+  }
+  try {
+    await (await import("./communications")).recordNotifications();
+  } catch {
+    container.logger.error("Delivered notification context could not persist.");
   }
   const id = randomUUID();
   save({ ...source, runId: id });
@@ -267,6 +283,11 @@ export async function resumeAnswer(
   toolCallId?: string,
   source?: Source,
 ) {
+  answer = Array.isArray(answer)
+    ? answer.map(redactLoginLinks)
+    : answer === true || answer === false
+      ? answer
+      : redactLoginLinks(answer);
   // A visible prompt can arrive before Mastra finishes persisting its suspended snapshot.
   await active.get(id)?.finished;
   if (signal?.aborted) return "Stopped.";
@@ -350,6 +371,13 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     onFinish: (output: MastraOnFinishCallbackArgs<unknown>) => {
       finalOutput = output;
     },
+    prepareStep: (step: ProcessInputStepArgs) => {
+      if (step.runId && step.runId !== run.id) {
+        const latest = getRun(run.id)!;
+        if (!latest.nativeRunIds.includes(step.runId))
+          save({ ...latest, nativeRunIds: [...latest.nativeRunIds, step.runId] });
+      }
+    },
     hooks: {
       beforeToolCall: ({ toolName, input }: ToolHookContext) => {
         const latest = getRun(run.id)!;
@@ -412,7 +440,15 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     },
   };
   let finalOutput: MastraOnFinishCallbackArgs<unknown> | undefined;
+  const nativeOwners = new Map<string, boolean>([
+    [run.id, true],
+    ...run.nativeRunIds.map((id): [string, boolean] => [id, true]),
+  ]);
   let subscription: AgentThreadSubscription | undefined;
+  const abortSubscription = () => {
+    subscription?.abort({ clearPendingSignals: true });
+    subscription?.unsubscribe();
+  };
   const calls = new Map<string, Run["toolCalls"][number]>(
     run.toolCalls.map((call) => [call.id, call]),
   );
@@ -444,24 +480,8 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     progressPending = progressPending
       .then(async () => {
         const preview = text.slice(-3500);
-        const channel = await container.client.channels.fetch(run.channelId);
-        if (!channel?.isSendable()) throw new Error("Discord channel is unavailable.");
-        const message = textMessage(preview);
-        if (progressId) return channel.messages.edit(progressId, message);
-        const sent = await channel.send(message);
-        progressId = sent.id;
-        save({
-          kind: "source",
-          provider: "discord",
-          id: sent.id,
-          channelId: run.channelId,
-          authorId: sent.author.id,
-          sentAt: sent.createdAt.toISOString(),
-          receivedAt: new Date().toISOString(),
-          url: sent.url,
-          runId: run.id,
-          direction: "outgoing",
-        });
+        if (progressId) return editMessage(run.channelId, progressId, preview);
+        progressId = await deliver(run.channelId, preview, undefined, run.id);
         const latest = getRun(run.id);
         if (latest) save({ ...latest, statusMessageId: progressId });
       })
@@ -587,19 +607,12 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
         item.toolCallId === decision.toolCallId ? { ...item, messageId } : item,
       );
       save({ ...current, pending: updated[0], queuedQuestions: updated.slice(1) });
-    }
+    } else await finishQuestion(run.channelId, { ...decision, messageId }, false);
   };
   try {
     if (foreground)
       subscription = await agent.subscribeToThread({ resourceId, threadId: run.threadId });
-    options.abortSignal.addEventListener(
-      "abort",
-      () => {
-        subscription?.abort({ clearPendingSignals: true });
-        subscription?.unsubscribe();
-      },
-      { once: true },
-    );
+    options.abortSignal.addEventListener("abort", abortSubscription, { once: true });
     await updateProgress();
     await typing();
     const files = await Promise.all(
@@ -609,22 +622,31 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
         mediaType: image.mediaType,
       })),
     );
-    const input = createMessageSignal(
-      {
-        contents: [{ type: "text", text: run.prompt }, ...files],
-        attributes: {
-          source: run.origin,
-          channelId: run.channelId,
-          sentAt: run.source?.sentAt || new Date(run.createdAt).toISOString(),
-          messageId: run.source?.id,
-          replyTo: run.source?.replyTo,
-        },
-      },
-      {
-        id: run.source ? `discord:${run.source.id}` : randomUUID(),
-        createdAt: run.source?.sentAt || new Date(run.createdAt),
-      },
-    );
+    // OM cursors order admission time; original sent time stays visible in source headers.
+    const input =
+      run.origin === "scheduler"
+        ? createSignal({
+            type: "reactive",
+            tagName: "scheduled-work",
+            contents: `[scheduler; job=${run.jobId}; started=${new Date(run.createdAt).toISOString()}]\n${run.prompt}`,
+            createdAt: new Date(),
+          })
+        : createMessageSignal(
+            {
+              contents: [
+                {
+                  type: "text",
+                  text: run.source ? `[${sourceContext(run.source)}]\n${run.prompt}` : run.prompt,
+                },
+                ...files,
+              ],
+              metadata: { source: run.source },
+            },
+            {
+              id: run.source ? `discord:${run.source.id}` : randomUUID(),
+              createdAt: new Date(),
+            },
+          );
     let stream;
     const watch = run.jobId ? getJob(run.jobId)?.mode === "watch" : false;
     if (answer === undefined)
@@ -652,8 +674,11 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       });
     ready();
     for await (const chunk of subscription?.stream || stream.fullStream) {
-      const owner = chunk.runId ? getRun(chunk.runId) : undefined;
-      if (owner && owner.id !== run.id) continue;
+      if (chunk.runId && !nativeOwners.has(chunk.runId)) {
+        const owner = getRun(chunk.runId);
+        nativeOwners.set(chunk.runId, !owner || owner.id === run.id);
+      }
+      if (chunk.runId && nativeOwners.get(chunk.runId) === false) continue;
       await onChunk(chunk);
       if (chunk.type === "error") throw new Error(String(chunk.payload.error));
       if (getRun(run.id)?.pending || (chunk.type === "finish" && live.inputs.size === 0)) {
@@ -664,6 +689,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     const result = finalOutput || (await stream.getFullOutput());
     if (result.error) throw new Error(String(result.error));
     if (controller.signal.aborted || getRun(run.id)?.status === "cancelled") return "Stopped.";
+    if (options.abortSignal.aborted) throw new Error("Response timed out.");
     if (result.finishReason === "suspended" || getRun(run.id)?.pending) {
       save({ ...(getRun(run.id) || run), status: "waiting", responseText });
       return "Waiting for your answer.";
@@ -695,9 +721,42 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     await progressPending;
     const [first, ...rest] = splitReply(text);
     if (!run.silent) {
+      const messageIds: string[] = [];
       if (progressId) await editMessage(run.channelId, progressId, first);
-      else await deliver(run.channelId, first, undefined, run.id);
-      for (const part of rest) await deliver(run.channelId, part, undefined, run.id);
+      else progressId = await deliver(run.channelId, first, undefined, run.id);
+      messageIds.push(progressId);
+      for (const part of rest)
+        messageIds.push(await deliver(run.channelId, part, undefined, run.id));
+      if (!foreground) {
+        const job = run.jobId ? getJob(run.jobId) : undefined;
+        const id = `run:${run.id}`;
+        save({
+          kind: "event",
+          id,
+          status: "recording",
+          summary: responseText,
+          messageId: messageIds.at(-1),
+          messageIds,
+          source: {
+            kind: "source",
+            provider: "job",
+            id: run.jobId || run.id,
+            jobId: run.jobId,
+            runId: run.id,
+            channelId: run.channelId,
+            sentAt: new Date(run.createdAt).toISOString(),
+            receivedAt: new Date().toISOString(),
+            url: job?.source?.url,
+            direction: "incoming",
+          },
+          catchup: false,
+          relatedSources: job?.source ? [job.source] : [],
+        });
+        for (const messageId of messageIds) {
+          const source = getSource(messageId);
+          if (source) save({ ...source, eventId: id });
+        }
+      }
     }
     if (foreground) {
       const signal = AbortSignal.any([controller.signal, profileController.signal]);
@@ -714,6 +773,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       queuedQuestions: [],
       error: message,
     });
+    controller.abort();
     if (!run.silent)
       await deliver(
         run.channelId,
@@ -725,12 +785,14 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
   } finally {
     live.accepting = false;
     ready();
+    options.abortSignal.removeEventListener("abort", abortSubscription);
     subscription?.unsubscribe();
     clearInterval(typingTimer);
     const status = getRun(run.id)?.status;
     phase = "Failed";
     if (status === "completed") phase = "Done";
     else if (status === "waiting") phase = "Paused";
+    else if (status === "failed") phase = "Failed";
     else if (status === "cancelled" || controller.signal.aborted) {
       phase = "Stopped";
     }
@@ -814,6 +876,9 @@ export function recoverForeground() {
       save({
         ...run,
         status: "interrupted",
+        updates: run.updates.map((update) =>
+          update.status === "sending" ? { ...update, status: "uncertain" } : update,
+        ),
         error:
           "Bot restarted before this turn finished. Ask to retry; completed actions were retained.",
       });

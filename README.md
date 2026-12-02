@@ -87,9 +87,9 @@ The multi-stage `Dockerfile` runs Node 24 Alpine as a non-root user. Only produc
 
 1. Copy `.env.example` to `.env` and set the Discord credentials and Google client credentials.
 2. Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/). Put its token in `CLOUDFLARE_TUNNEL_TOKEN`.
-3. Choose a stable hostname and set `FLORA_PUBLIC_URL=https://flora.example.com`. In the tunnel dashboard, route that hostname to `http://flora:8080`. Flora serves OAuth callbacks, `/healthz` and the authenticated Gmail notification endpoint; Studio and agent APIs are not exposed. The base Compose file publishes no VPS ports.
+3. Choose a stable hostname and set `FLORA_PUBLIC_URL=https://flora.example.com`. In the tunnel dashboard, route that hostname to `http://flora:8080`. Flora serves OAuth callbacks, `/healthz` and the authenticated Gmail notification endpoint; Studio and agent APIs are not exposed. Compose publishes only MQTT on VPS loopback.
 4. Add `https://flora.example.com/oauth/google/callback` as an authorized redirect URI on the Google Web application client. Keep the localhost URI too if you still use local login.
-5. Run `docker compose up -d --build`. In Discord, use `/codex connect`, `/google connect`, and `/todoist connect`. The login commands do not call the model.
+5. Configure the MQTT password file and credentials described under [Mac Messages and Find My](#mac-messages-and-find-my), then run `docker compose up -d --build`. In Discord, use `/codex connect`, `/google connect`, and `/todoist connect`. The login commands do not call the model.
 
 Compose keeps SQLite, images and Codex credentials in the `flora-data` volume at `/data`. Back it up; `docker compose down -v` deletes it. A new volume starts with no previous conversation or accounts. To keep an existing installation, stop it and migrate its database, attachments and Codex credentials before switching hosts.
 
@@ -107,13 +107,7 @@ Relevant new emails/texts may alert at any hour. Routine offline backlog becomes
 
 ### Public browser
 
-Add `-f compose.browser.yaml` to the base Compose command. It configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Native code execution, uploads, account logins, contact forms, checkout and booking tools are not exposed; interactive research actions pass a page-aware policy check.
-
-For example, after configuring the chosen services:
-
-```sh
-docker compose -f compose.yaml -f compose.browser.yaml up -d --build
-```
+The main Compose file configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Native code execution, uploads, account logins, contact forms, checkout and booking tools are not exposed; interactive research actions pass a page-aware policy check.
 
 ### Mac Messages and Find My
 
@@ -131,7 +125,7 @@ Set `FLORA_MAC_URL` to that private HTTPS address and use the same `FLORA_MAC_TO
 
 For Find My, use [FindMySyncPlus](https://github.com/manonstreet/FindMySyncPlus) and its documented key-extraction workflow. Devices/items require macOS 14.4 or later; friend locations require macOS 15 or later. Extraction temporarily changes SIP/AMFI; restore and verify protection afterward. Keep keys in the Mac app's Keychain and grant that app Full Disk Access. Import the required device and friend keys, assign/export all entries Flora should receive, and enable its MQTT scheduler and login startup. Newly visible entries also need export assignment; the feed is not proof of a complete Find My inventory.
 
-Add `-f compose.devices.yaml` to the Compose command. Configure a Mosquitto password file outside the checkout with interactive `mosquitto_passwd` for `flora` and `flora-mac`; set its path in `FLORA_MQTT_PASSWORD_FILE` and make it readable by the broker. Set `FLORA_MQTT_USERNAME=flora` and `FLORA_MQTT_PASSWORD` to the subscriber's credentials. The bundled ACL gives Flora read-only access and the Mac app publishing access. Keep the default `findmysyncplus/` prefix, or update both the ACL and `FLORA_FINDMY_PREFIX` together.
+The main Compose file includes Mosquitto. Before starting the stack, configure a Mosquitto password file outside the checkout with interactive `mosquitto_passwd` for `flora` and `flora-mac`; set its path in `FLORA_MQTT_PASSWORD_FILE` and make it readable by the broker. Set `FLORA_MQTT_USERNAME=flora` and `FLORA_MQTT_PASSWORD` to the subscriber's credentials. The bundled ACL gives Flora read-only access and the Mac app publishing access. Keep the default `findmysyncplus/` prefix, or update both the ACL and `FLORA_FINDMY_PREFIX` together.
 
 The broker binds only to VPS loopback. Add a private TLS forwarder for the Mac app, restricted by tailnet grants:
 
@@ -143,12 +137,12 @@ Configure FindMySyncPlus with that VPS hostname, port 8883, TLS and the `flora-m
 
 ### Start the updated stack
 
-Deploy the updated checkout to the VPS after configuring the services above. Basic conversation, steering, source references, PDFs and memory need only the base stack. Browser and Find My add their respective overlays; use the same file list on later Compose commands. With both enabled:
+Deploy the updated checkout to the VPS after configuring the services above, including `FLORA_MQTT_PASSWORD_FILE`. One Compose file starts Flora, Cloudflare Tunnel, browser/proxy and MQTT:
 
 ```sh
-docker compose -f compose.yaml -f compose.browser.yaml -f compose.devices.yaml up -d --build
-docker compose -f compose.yaml -f compose.browser.yaml -f compose.devices.yaml ps
-docker compose -f compose.yaml -f compose.browser.yaml -f compose.devices.yaml logs --tail=100 flora browser browser-egress mqtt
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 flora browser browser-egress mqtt
 ```
 
 Keep the existing `flora-data` volume so account connections and memory survive. Reconnect through `/codex connect`, `/google connect` or `/todoist connect` only if that account reports disconnected. The bot removes obsolete `/new` and `/steer` registrations on startup. Google monitoring needs the Pub/Sub settings before startup; the Mac companion and FindMySyncPlus run separately on the Mac.

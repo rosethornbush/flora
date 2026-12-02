@@ -67,18 +67,30 @@ export async function transcribeAudio(attachment: Attachment, signal: AbortSigna
   }
 }
 
-export async function saveImage(attachment: Attachment, signal?: AbortSignal) {
+export async function saveAttachment(attachment: Attachment, signal?: AbortSignal) {
   const mediaType = attachment.contentType?.split(";")[0];
-  if (!mediaType || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mediaType))
-    throw new Error("Send a PNG, JPEG, WebP, or GIF image.");
-  if (attachment.size > 10_000_000) throw new Error("Image exceeds 10 MB.");
+  if (
+    !mediaType ||
+    ![
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "application/pdf",
+      "text/plain",
+      "text/markdown",
+    ].includes(mediaType)
+  )
+    throw new Error("Send an image, PDF, plain text, or Markdown file.");
+  if (attachment.size > 10_000_000) throw new Error("Attachment exceeds 10 MB.");
   const response = await fetch(attachment.url, {
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
       : AbortSignal.timeout(30_000),
   });
-  if (!response.ok) throw new Error(`Image download failed (${response.status}).`);
+  if (!response.ok) throw new Error(`Attachment download failed (${response.status}).`);
   const data = Buffer.from(await response.arrayBuffer());
+  if (data.length > 10_000_000) throw new Error("Attachment exceeds 10 MB.");
   const directory = resolve(process.env.FLORA_ATTACHMENTS_DIR || ".flora/attachments");
   await mkdir(directory, { recursive: true });
   const path = resolve(directory, randomUUID());

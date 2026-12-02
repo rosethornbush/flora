@@ -93,7 +93,7 @@ async function processPending(signal: AbortSignal) {
     }
     if (event.status === "sending") {
       const recorded = sources().find(
-        (source) => source.runId === event.id && source.direction === "outgoing",
+        (source) => source.eventId === event.id && source.direction === "outgoing",
       );
       const prior = recorded
         ? undefined
@@ -110,7 +110,7 @@ async function processPending(signal: AbortSignal) {
           sentAt: prior.createdAt.toISOString(),
           receivedAt: new Date().toISOString(),
           url: prior.url,
-          runId: event.id,
+          eventId: event.id,
           direction: "outgoing",
         });
       const recoveredId = recorded?.id || prior?.id;
@@ -138,7 +138,7 @@ async function processPending(signal: AbortSignal) {
         sentAt: message.createdAt.toISOString(),
         receivedAt: new Date().toISOString(),
         url: message.url,
-        runId: event.id,
+        eventId: event.id,
         direction: "outgoing",
       });
       save({ ...event, status: "recording", messageId: message.id, body: undefined });

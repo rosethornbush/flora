@@ -4,23 +4,26 @@ import { readFile } from "node:fs/promises";
 import { createMessageSignal, type AgentThreadSubscription } from "@mastra/core/agent";
 import { RequestContext } from "@mastra/core/request-context";
 import type { ChunkType, MastraOnFinishCallbackArgs } from "@mastra/core/stream";
-import type { ToolAfterHookContext } from "@mastra/core/tools";
+import type { ToolAfterHookContext, ToolHookContext } from "@mastra/core/tools";
 import { container } from "@sapphire/framework";
 import { z } from "zod";
 
 import { mastra } from "../mastra";
 import { memory } from "../mastra/memory";
+import { browserTools } from "../mastra/tools/browser";
 import { chatgptTools } from "../mastra/tools/chatgpt";
 import { outlineTools } from "../mastra/tools/outline";
 import { todoistTools } from "../mastra/tools/todoist";
 import {
   facts,
   getRun,
+  getJob,
   ownerRequest,
   resourceId,
   runs,
   save,
   userContext,
+  watchResultSchema,
   type Run,
   type Source,
 } from "../state";
@@ -183,6 +186,9 @@ export async function runTurn(
     foreground = true,
     source,
     ownerText = prompt,
+    silent = false,
+    readOnly = false,
+    jobId,
   }: {
     images?: Run["images"];
     completedActions?: Run["completedActions"];
@@ -190,6 +196,9 @@ export async function runTurn(
     foreground?: boolean;
     source?: Source;
     ownerText?: string;
+    silent?: boolean;
+    readOnly?: boolean;
+    jobId?: string;
   } = {},
 ) {
   const run: Run = {
@@ -210,6 +219,9 @@ export async function runTurn(
     nativeRunIds: [],
     updates: [],
     ownerMessages: source ? [{ text: ownerText, source }] : [],
+    silent,
+    readOnly,
+    jobId,
   };
   save(run);
   return execute(run, undefined, foreground);
@@ -326,17 +338,52 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     requestContext.set(key, value);
   const options = {
     runId: run.id,
-    memory: { thread: run.threadId, resource: resourceId },
+    memory: {
+      thread: run.threadId,
+      resource: resourceId,
+      options: {
+        workingMemory: { enabled: true, scope: "resource" as const, agentManaged: !run.readOnly },
+      },
+    },
     requestContext,
     abortSignal: AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]),
     onFinish: (output: MastraOnFinishCallbackArgs<unknown>) => {
       finalOutput = output;
     },
     hooks: {
-      beforeToolCall: () => {
+      beforeToolCall: ({ toolName, input }: ToolHookContext) => {
         const latest = getRun(run.id)!;
         requestContext.set("request", ownerRequest(latest));
         if (latest.status === "cancelled") throw new Error("Owner stopped this work.");
+        if (!run.readOnly) return;
+        const remote = chatgptTools[toolName] || outlineTools[toolName] || todoistTools[toolName];
+        const action = z.object({ action: z.string() }).safeParse(input);
+        const allowed =
+          [
+            "search_tools",
+            "web_search",
+            "weather",
+            "directions",
+            "gmail_search",
+            "gmail_read",
+            "google_accounts",
+            "read_discord",
+            "read_messages",
+            "read_notifications",
+          ].includes(toolName) ||
+          (toolName === "google_calendar" &&
+            action.success &&
+            ["calendars", "list", "get"].includes(action.data.action)) ||
+          (toolName === "device_context" && action.success && action.data.action === "show") ||
+          (toolName === "profile" && action.success && action.data.action === "show") ||
+          (toolName === "manage_jobs" && action.success && action.data.action === "list") ||
+          Boolean(browserTools[toolName]) ||
+          (remote?.mcp?.annotations?.readOnlyHint === true &&
+            remote.mcp.annotations.destructiveHint !== true);
+        if (!allowed)
+          throw new Error(
+            "Scheduled preparation is read-only; report unavailable rather than changing accounts, sending messages or creating work.",
+          );
       },
       afterToolCall: ({ toolName, input, output, error }: ToolAfterHookContext) => {
         if (error !== undefined || output === undefined) return;
@@ -390,6 +437,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       )
       .join("\n");
   const updateProgress = () => {
+    if (run.silent) return progressPending;
     const text = renderToolCalls([...calls.values()].slice(-8));
     if (finalDisplayed || !text || text === lastProgress) return progressPending;
     lastProgress = text;
@@ -421,6 +469,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     return progressPending;
   };
   const typing = async () => {
+    if (run.silent) return;
     const channel = await container.client.channels.fetch(run.channelId);
     if (channel?.isSendable()) await channel.sendTyping();
   };
@@ -577,12 +626,22 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       },
     );
     let stream;
-    if (answer === undefined) stream = await agent.stream(input, options);
+    const watch = run.jobId ? getJob(run.jobId)?.mode === "watch" : false;
+    if (answer === undefined)
+      stream = watch
+        ? await agent.stream(input, { ...options, structuredOutput: { schema: watchResultSchema } })
+        : await agent.stream(input, options);
     else if (run.pending?.kind !== "approval")
-      stream = await agent.resumeStream(answer, {
-        ...options,
-        toolCallId: run.pending?.toolCallId,
-      });
+      stream = watch
+        ? await agent.resumeStream(answer, {
+            ...options,
+            toolCallId: run.pending?.toolCallId,
+            structuredOutput: { schema: watchResultSchema },
+          })
+        : await agent.resumeStream(answer, {
+            ...options,
+            toolCallId: run.pending?.toolCallId,
+          });
     else if (answer === true)
       stream = await agent.approveToolCall({ ...options, toolCallId: run.pending.toolCallId });
     else
@@ -612,6 +671,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     const latest = getRun(run.id) || run;
     const finalStep = result.steps.at(-1);
     responseText = finalStep?.text.trim() || "No text response returned.";
+    const checkResult = watch ? watchResultSchema.parse(result.object) : undefined;
     for (const source of finalStep?.sources || []) {
       if (
         source.payload.sourceType !== "url" ||
@@ -621,15 +681,24 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
         continue;
       responseText += `\n[${source.payload.title.replace(/[[\]]/g, "") || source.payload.url}](<${source.payload.url}>)`;
     }
-    save({ ...latest, status: "completed", pending: undefined, queuedQuestions: [], responseText });
+    save({
+      ...latest,
+      status: "completed",
+      pending: undefined,
+      queuedQuestions: [],
+      responseText,
+      checkResult,
+    });
     const text = [responseText, renderToolCalls([...calls.values()])].filter(Boolean).join("\n\n");
     finalDisplayed = true;
     clearInterval(typingTimer);
     await progressPending;
     const [first, ...rest] = splitReply(text);
-    if (progressId) await editMessage(run.channelId, progressId, first);
-    else await deliver(run.channelId, first, undefined, run.id);
-    for (const part of rest) await deliver(run.channelId, part, undefined, run.id);
+    if (!run.silent) {
+      if (progressId) await editMessage(run.channelId, progressId, first);
+      else await deliver(run.channelId, first, undefined, run.id);
+      for (const part of rest) await deliver(run.channelId, part, undefined, run.id);
+    }
     if (foreground) {
       const signal = AbortSignal.any([controller.signal, profileController.signal]);
       profilePending = profilePending.then(() => learnProfile(getRun(run.id) || run, signal));
@@ -645,7 +714,13 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       queuedQuestions: [],
       error: message,
     });
-    await deliver(run.channelId, `Could not finish: ${message.slice(0, 1500)}`, undefined, run.id);
+    if (!run.silent)
+      await deliver(
+        run.channelId,
+        `Could not finish: ${message.slice(0, 1500)}`,
+        undefined,
+        run.id,
+      );
     throw error;
   } finally {
     live.accepting = false;

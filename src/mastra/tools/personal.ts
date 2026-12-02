@@ -5,7 +5,7 @@ import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 
 import { cancelJob } from "../../discord/run-control";
-import { facts, getJob, jobs, resourceId, save, timezone } from "../../state";
+import { facts, getJob, getRun, jobs, resourceId, save, timezone } from "../../state";
 import { needsApproval } from "../agents/judge";
 
 export const trustedContext = z.object({
@@ -27,11 +27,21 @@ const jobInput = z.discriminatedUnion("action", [
     cron: z.string().min(1).max(100),
     instruction: z.string().min(1).max(2000),
   }),
+  z.object({
+    action: z.literal("prepare"),
+    when: z.iso.datetime({ offset: true }),
+    instruction: z.string().min(1).max(2000),
+  }),
+  z.object({
+    action: z.literal("watch"),
+    cron: z.string().min(1).max(100),
+    instruction: z.string().min(1).max(2000),
+  }),
   z.object({ action: z.literal("cancel"), id: z.string().min(1).max(100) }),
 ]);
 export const manageJobs = createTool({
   id: "manage_jobs",
-  description: `Create/list/cancel reminders or recurring jobs. remind: absolute ISO time + offset; schedule: five-field cron, ${timezone}. Clarify ambiguous times; confirm time + ID. Reminders send stored text; recurring jobs run instructions.`,
+  description: `Owner-approved reminders/preparation/watches. remind: stored text at absolute ISO+offset; prepare: one-time fresh read-only work at when; schedule: recurring briefing, five-field cron ${timezone}; watch: same cron plus instruction defining condition and meaningful change, silent until newly matched. Confirm real time/interval + ID; never infer scheduling consent from habits. No external writes from preparation/watches.`,
   inputSchema: jobInput,
   requestContextSchema: trustedContext,
   requireApproval: async (input, context) => {
@@ -44,10 +54,13 @@ export const manageJobs = createTool({
     context.abortSignal?.throwIfAborted();
     if (input.action === "list") return jobs();
     if (input.action === "cancel") return cancelJob(input.id);
-    if (input.action === "schedule" && input.cron.trim().split(/\s+/).length !== 5)
+    if (
+      (input.action === "schedule" || input.action === "watch") &&
+      input.cron.trim().split(/\s+/).length !== 5
+    )
       throw new Error("Use five-field cron.");
     const nextAt =
-      input.action === "remind"
+      input.action === "remind" || input.action === "prepare"
         ? Date.parse(input.when)
         : CronExpressionParser.parse(input.cron, { tz: timezone }).next().getTime();
     if (nextAt <= Date.now()) throw new Error("Reminder time must be in the future.");
@@ -60,7 +73,9 @@ export const manageJobs = createTool({
       channelId: trusted.channelId,
       instruction: input.instruction,
       nextAt,
-      cron: input.action === "schedule" ? input.cron : undefined,
+      cron: input.action === "schedule" || input.action === "watch" ? input.cron : undefined,
+      mode: input.action === "watch" ? "watch" : input.action === "remind" ? undefined : "prepare",
+      source: getRun(trusted.runId)?.ownerMessages.at(-1)?.source,
       createdAt: Date.now(),
       status: "scheduled",
     });

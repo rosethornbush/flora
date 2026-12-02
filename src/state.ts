@@ -92,7 +92,7 @@ export const questionSchema = z.object({
 export const sourceSchema = z.object({
   kind: z.literal("source"),
   id: z.string(),
-  provider: z.enum(["discord", "gmail", "messages", "findmy"]),
+  provider: z.enum(["discord", "gmail", "messages", "findmy", "job", "background"]),
   channelId: z.string(),
   authorId: z.string().optional(),
   sentAt: z.string(),
@@ -102,10 +102,17 @@ export const sourceSchema = z.object({
   replyTo: z.string().optional(),
   url: z.string().optional(),
   runId: z.string().optional(),
+  eventId: z.string().optional(),
+  jobId: z.string().optional(),
   direction: z.enum(["incoming", "outgoing"]),
   eventType: z.enum(["message", "interaction"]).optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;
+export const watchResultSchema = z.object({
+  status: z.enum(["matched", "clear", "unavailable"]),
+  key: z.string().max(500),
+  text: z.string().max(2500),
+});
 export const runSchema = z.object({
   kind: z.literal("run"),
   id: z.string(),
@@ -137,6 +144,10 @@ export const runSchema = z.object({
   nativeRunIds: z.array(z.string()).default([]),
   updates: z.array(z.string()).default([]),
   ownerMessages: z.array(z.object({ text: z.string(), source: sourceSchema })).default([]),
+  silent: z.boolean().default(false),
+  readOnly: z.boolean().default(false),
+  jobId: z.string().optional(),
+  checkResult: watchResultSchema.optional(),
 });
 export const jobSchema = z.object({
   kind: z.literal("job"),
@@ -150,6 +161,10 @@ export const jobSchema = z.object({
   lastRun: z.number().optional(),
   error: z.string().optional(),
   runId: z.string().optional(),
+  mode: z.enum(["prepare", "watch"]).optional(),
+  source: sourceSchema.optional(),
+  lastMatched: z.boolean().optional(),
+  lastKey: z.string().optional(),
 });
 export const factSchema = z.object({
   kind: z.literal("fact"),

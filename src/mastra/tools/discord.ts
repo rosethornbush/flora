@@ -97,7 +97,7 @@ export const readDiscord = createTool({
                 contentType: attachment.contentType,
               })),
               runId: source?.runId,
-              notification: source?.runId ? getEvent(source.runId)?.relatedSources : undefined,
+              notification: source?.eventId ? getEvent(source.eventId)?.relatedSources : undefined,
             };
           }),
         nextBefore: messageId ? undefined : messages.at(-1)?.id,

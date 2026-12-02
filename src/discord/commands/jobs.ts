@@ -68,7 +68,7 @@ export class JobsCommand extends Command {
     }
     await interaction.reply(
       textMessage(
-        `${job.id}: ${job.status}\n${job.instruction.slice(0, 2500)}\nNext: ${new Date(job.nextAt).toLocaleString("en-US", { timeZone: timezone })} ${timezone}\n${job.cron ? `Cron: ${job.cron}` : "One-shot reminder"}\n${job.runId ? `Run: ${job.runId}` : ""}\n${job.error || ""}`,
+        `${job.id}: ${job.status}\n${job.instruction.slice(0, 2500)}\nNext: ${new Date(job.nextAt).toLocaleString("en-US", { timeZone: timezone })} ${timezone}\n${job.cron ? `Cron: ${job.cron}` : job.mode ? "One-shot preparation" : "One-shot reminder"}\n${job.mode ? `Mode: ${job.mode}` : ""}\n${job.runId ? `Run: ${job.runId}` : ""}\n${job.error || ""}`,
       ),
     );
   }

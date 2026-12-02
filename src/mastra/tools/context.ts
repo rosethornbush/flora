@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { readMac } from "../../mac/client";
 import { macChatSchema, macMessageSchema } from "../../mac/protocol";
-import { events, getCursor, locations, save } from "../../state";
+import { events, getCursor, getEvent, locations, save } from "../../state";
 import { needsApproval } from "../agents/judge";
 import { trustedContext } from "./personal";
 
@@ -11,10 +11,16 @@ export const readNotifications = createTool({
   id: "read_notifications",
   description:
     "Inspect recent communication alerts, related source IDs/times and delivery/triage failures. No source bodies or external changes. Failed/uncertain delivery never means undelivered; inspect original Discord message before any retry.",
-  inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(25) }),
+  inputSchema: z.object({
+    limit: z.number().int().min(1).max(100).default(25),
+    eventId: z.string().optional(),
+  }),
   requestContextSchema: trustedContext,
-  execute: async ({ limit }) =>
-    events(undefined, limit).map((event) => ({
+  execute: async ({ limit, eventId }) =>
+    (eventId
+      ? [getEvent(eventId)].filter((event) => event !== undefined)
+      : events(undefined, limit)
+    ).map((event) => ({
       id: event.id,
       status: event.status,
       source: event.source,

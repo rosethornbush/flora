@@ -373,6 +373,7 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       },
     },
     requestContext,
+    providerOptions: { openai: { promptCacheKey: run.threadId } },
     abortSignal: AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]),
     onFinish: (output: MastraOnFinishCallbackArgs<unknown>) => {
       finalOutput = output;

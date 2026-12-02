@@ -2,7 +2,7 @@ import { Agent } from "@mastra/core/agent";
 import { askUserTool } from "@mastra/core/tools";
 
 import { memory } from "../memory";
-import { model } from "../model";
+import { createModel } from "../model";
 import { ownerContext } from "../processors/owner-context";
 import { getToolSearch } from "../processors/tool-search";
 import { personalPolicy, profilePolicy, voice } from "../prompts";
@@ -14,6 +14,8 @@ import { weather } from "../tools/weather";
 import { webSearch } from "../tools/web";
 import { turnBudget } from "../turn-budget";
 import { researcher } from "./researcher";
+
+const model = createModel("agent");
 
 export const agent = new Agent({
   id: "agent",

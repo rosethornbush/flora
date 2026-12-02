@@ -1,9 +1,9 @@
 import { PIIDetector } from "@mastra/core/processors";
 
-import { model } from "../model";
+import { createModel } from "../model";
 
 export const pii = new PIIDetector({
-  model,
+  model: createModel("pii"),
   strategy: "redact",
   redactionMethod: "placeholder",
   errorStrategy: "strict",

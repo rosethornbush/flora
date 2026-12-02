@@ -1,12 +1,14 @@
 import { Agent } from "@mastra/core/agent";
 
-import { model } from "../model";
+import { createModel } from "../model";
 import { pii } from "../processors/pii";
 import { voice } from "../prompts";
 import { logToolFailure } from "../tool-errors";
 import { weather } from "../tools/weather";
 import { webSearch } from "../tools/web";
 import { turnBudget } from "../turn-budget";
+
+const model = createModel("public");
 
 export const publicAgent = new Agent({
   id: "flora-public",

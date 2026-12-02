@@ -23,6 +23,7 @@ export function sourceContext(source: Source) {
     `floraReceived=${source.receivedAt}`,
     source.editedAt ? `edited=${source.editedAt}` : undefined,
     source.deletedAt ? `deleted=${source.deletedAt}` : undefined,
+    source.deletionObservedAt ? `deletionObserved=${source.deletionObservedAt}` : undefined,
     source.replyTo ? `reply=${source.replyTo}` : undefined,
     source.url,
   ]

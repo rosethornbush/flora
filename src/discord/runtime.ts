@@ -151,6 +151,8 @@ export async function submitMessage(
         },
         { id: `discord:${source.id}`, createdAt: new Date() },
       );
+      requireCurrentSource(source);
+      save({ ...source, runId: previous.id });
       live.inputs.add(input.id);
       const accepted = await agent.sendSignal(input, {
         resourceId,
@@ -159,6 +161,7 @@ export async function submitMessage(
         ifIdle: { behavior: "discard" },
       }).accepted;
       if (accepted.action === "deliver") {
+        requireCurrentSource(source);
         const latest = getRun(previous.id)!;
         save({
           ...latest,
@@ -166,7 +169,6 @@ export async function submitMessage(
           images: [...latest.images, ...images],
           ownerMessages: [...latest.ownerMessages, { text: ownerText, source }],
         });
-        save({ ...source, runId: previous.id });
         return;
       }
       live.inputs.delete(input.id);
@@ -178,6 +180,7 @@ export async function submitMessage(
   } catch {
     container.logger.error("Delivered notification context could not persist.");
   }
+  requireCurrentSource(source);
   const id = randomUUID();
   save({ ...source, runId: id });
   void runTurn(prompt, thread.id, source.channelId, source.url || "discord", {
@@ -306,6 +309,7 @@ export async function resumeAnswer(
   if (!approval && (answer === true || answer === false))
     throw new Error("Supply a question answer.");
   if (source) {
+    requireCurrentSource(source);
     save({ ...source, runId: run.id });
     run.ownerMessages = [
       ...run.ownerMessages,
@@ -806,30 +810,46 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
   }
 }
 
+function requireCurrentSource(source: Source) {
+  const current = getSource(source.id);
+  if (
+    current?.deletedAt ||
+    current?.deletionObservedAt ||
+    (current && current.editedAt !== source.editedAt)
+  )
+    throw new Error("Message changed or was deleted before processing. Send a new message.");
+}
+
 async function learnProfile(run: Run, signal: AbortSignal) {
   if (signal.aborted) return;
   try {
-    const messages = run.ownerMessages.length
-      ? run.ownerMessages.map((message) => ({
+    const unchanged = (message: Run["ownerMessages"][number]) => {
+      const source = getSource(message.source.id);
+      return (
+        source &&
+        !source.deletedAt &&
+        !source.deletionObservedAt &&
+        source.editedAt === message.source.editedAt
+      );
+    };
+    const messages = run.ownerMessages.filter(
+      (message) => message.text.trim() && unchanged(message),
+    );
+    if (!messages.length) return;
+    const result = await mastra.getAgent("modeller").generate(
+      JSON.stringify({
+        messages: messages.map((message) => ({
           id: message.source.id,
           text: message.text,
           sentAt: message.source.sentAt,
-          url: message.source.url || run.origin,
-        }))
-      : [
-          {
-            id: run.id,
-            text: run.prompt,
-            sentAt: new Date(run.createdAt).toISOString(),
-            url: run.origin,
-          },
-        ];
-    const result = await mastra
-      .getAgent("modeller")
-      .generate(JSON.stringify({ messages, existingProfile: userContext() }), {
+        })),
+        existingProfile: userContext(),
+      }),
+      {
         maxSteps: 1,
         abortSignal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-      });
+      },
+    );
     const extracted = z
       .object({
         facts: z
@@ -846,15 +866,16 @@ async function learnProfile(run: Run, signal: AbortSignal) {
     signal.throwIfAborted();
     const added: string[] = [];
     for (const fact of extracted.facts) {
-      const source = messages.find((message) => message.id === fact.sourceId);
-      if (!source) throw new Error("Profile extraction returned an unknown source.");
+      const message = messages.find((message) => message.source.id === fact.sourceId);
+      if (!message) throw new Error("Profile extraction returned an unknown source.");
+      if (!unchanged(message)) continue;
       if (facts().some((item) => item.text.toLowerCase() === fact.text.toLowerCase())) continue;
       save({
         kind: "fact",
         id: randomUUID(),
         text: fact.text,
         certainty: fact.certainty,
-        source: source.url,
+        source: message.source.url || run.origin,
         updatedAt: Date.now(),
         forgotten: false,
       });

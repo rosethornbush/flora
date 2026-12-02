@@ -12,7 +12,7 @@ export class MessageDeleteListener extends Listener {
   override async run(message: Message | PartialMessage) {
     const source = getSource(message.id);
     if (!source || source.authorId !== ownerId || message.inGuild()) return;
-    save({ ...source, deletedAt: new Date().toISOString() });
+    save({ ...source, deletionObservedAt: new Date().toISOString() });
     const run = source.runId ? getRun(source.runId) : undefined;
     if (run && ["running", "waiting"].includes(run.status)) await cancelRun(run.id);
   }

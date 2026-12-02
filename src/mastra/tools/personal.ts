@@ -5,7 +5,16 @@ import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 
 import { cancelJob } from "../../discord/run-control";
-import { facts, getJob, getRun, jobs, resourceId, save, timezone } from "../../state";
+import {
+  changedFactSource,
+  facts,
+  getJob,
+  getRun,
+  jobs,
+  resourceId,
+  save,
+  timezone,
+} from "../../state";
 import { needsApproval } from "../agents/judge";
 
 export const trustedContext = z.object({
@@ -101,7 +110,13 @@ export const profile = createTool({
   execute: async (input, context) => {
     const trusted = trustedContext.parse(context.requestContext.all);
     context.abortSignal?.throwIfAborted();
-    if (input.action === "show") return facts().filter((fact) => !fact.forgotten);
+    if (input.action === "show")
+      return facts()
+        .filter((fact) => !fact.forgotten)
+        .map((fact) => ({
+          ...fact,
+          changedSource: changedFactSource(fact),
+        }));
     const existing =
       input.action === "remember"
         ? facts().find((fact) => fact.text.toLowerCase() === input.text.toLowerCase())
@@ -112,7 +127,7 @@ export const profile = createTool({
       id: existing?.id || randomUUID(),
       text: input.action === "forget" ? existing!.text : input.text,
       certainty: "stated",
-      source: trusted.origin,
+      source: getRun(trusted.runId)?.ownerMessages.at(-1)?.source.url || trusted.origin,
       updatedAt: Date.now(),
       forgotten: input.action === "forget",
     });

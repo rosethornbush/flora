@@ -145,7 +145,7 @@ export const readDiscord = createTool({
       if (!(error instanceof DiscordAPIError) || error.code !== 10008) throw error;
       const source = messageId ? getSource(messageId) : undefined;
       if (source && source.eventType !== "interaction")
-        save({ ...source, deletedAt: new Date().toISOString() });
+        save({ ...source, deletionObservedAt: new Date().toISOString() });
       return { unavailable: messageId, replyTo: source?.replyTo };
     }
   },

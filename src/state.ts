@@ -99,6 +99,7 @@ export const sourceSchema = z.object({
   receivedAt: z.string(),
   editedAt: z.string().optional(),
   deletedAt: z.string().optional(),
+  deletionObservedAt: z.string().optional(),
   replyTo: z.string().optional(),
   url: z.string().optional(),
   runId: z.string().optional(),
@@ -294,6 +295,16 @@ export function jobs() {
 export function facts() {
   return records("fact").filter((row) => row.kind === "fact");
 }
+export function changedFactSource(fact: Fact) {
+  const id = fact.source.match(/\/channels\/@me\/\d+\/(\d+)$/)?.[1];
+  const source = id ? getSource(id) : undefined;
+  return source &&
+    (source.deletedAt ||
+      source.deletionObservedAt ||
+      (source.editedAt && Date.parse(source.editedAt) > fact.updatedAt))
+    ? source
+    : undefined;
+}
 export function getRun(id: string) {
   const row = db
     .prepare("SELECT data FROM flora_state WHERE kind=? AND id=? AND owner=?")
@@ -362,18 +373,18 @@ export function userContext() {
     .map((fact) =>
       fact.forgotten
         ? `Do not infer or restore this forgotten fact from history: ${fact.text}`
-        : `[${fact.id}; ${fact.certainty}; source ${fact.source}] ${fact.text}`,
+        : `[${fact.id}; ${changedFactSource(fact) ? "source revised/deleted; revalidate before use" : fact.certainty}; source ${fact.source}] ${fact.text}`,
     )
     .join("\n");
   const changed = db
     .prepare(
-      "SELECT data FROM flora_state WHERE kind='source' AND owner=? AND json_extract(data,'$.direction')='incoming' AND (json_extract(data,'$.editedAt') IS NOT NULL OR json_extract(data,'$.deletedAt') IS NOT NULL)",
+      "SELECT data FROM flora_state WHERE kind='source' AND owner=? AND json_extract(data,'$.direction')='incoming' AND (json_extract(data,'$.editedAt') IS NOT NULL OR json_extract(data,'$.deletedAt') IS NOT NULL OR json_extract(data,'$.deletionObservedAt') IS NOT NULL)",
     )
     .all(resourceId)
     .map((row) => sourceSchema.parse(JSON.parse(String(row.data))))
     .map(
       (source) =>
-        `${source.id}: ${source.deletedAt ? `deleted ${source.deletedAt}` : `edited ${source.editedAt}`}. Re-read before using; discard unsupported older context.`,
+        `${source.id}: ${source.deletedAt ? `deleted ${source.deletedAt}` : source.deletionObservedAt ? `deletion observed ${source.deletionObservedAt}` : `edited ${source.editedAt}`}. Re-read before using; discard unsupported older context.`,
     );
   return [profile, ...changed].filter(Boolean).join("\n");
 }

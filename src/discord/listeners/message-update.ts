@@ -12,7 +12,10 @@ export class MessageUpdateListener extends Listener {
   override async run(_old: Message | PartialMessage, message: Message | PartialMessage) {
     const source = getSource(message.id);
     if (!source || source.authorId !== ownerId || message.inGuild()) return;
-    save({ ...source, editedAt: message.editedAt?.toISOString() || new Date().toISOString() });
+    const updated = message.partial ? await message.fetch() : message;
+    const editedAt = updated.editedAt?.toISOString();
+    if (!editedAt || editedAt === source.editedAt) return;
+    save({ ...source, editedAt });
     const run = source.runId ? getRun(source.runId) : undefined;
     if (run && ["running", "waiting"].includes(run.status)) await cancelRun(run.id);
   }

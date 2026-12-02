@@ -15,6 +15,7 @@ import { z } from "zod";
 
 import { mastra } from "../mastra";
 import { memory } from "../mastra/memory";
+import { logToolFailure } from "../mastra/tool-errors";
 import { browserTools } from "../mastra/tools/browser";
 import { chatgptTools } from "../mastra/tools/chatgpt";
 import { outlineTools } from "../mastra/tools/outline";
@@ -417,7 +418,9 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
             "Scheduled preparation is read-only; report unavailable rather than changing accounts, sending messages or creating work.",
           );
       },
-      afterToolCall: ({ toolName, input, output, error }: ToolAfterHookContext) => {
+      afterToolCall: (context: ToolAfterHookContext) => {
+        logToolFailure(context);
+        const { toolName, input, output, error } = context;
         if (error !== undefined || output === undefined) return;
         if (z.object({ isError: z.literal(true) }).safeParse(output).success) return;
         const remoteTool =

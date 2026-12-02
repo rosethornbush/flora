@@ -6,6 +6,7 @@ import { memory } from "../memory";
 import { model } from "../model";
 import { getToolSearch } from "../processors/tool-search";
 import { personalPolicy, profilePolicy, voice } from "../prompts";
+import { logToolFailure } from "../tool-errors";
 import { deviceContext, readMessages, readNotifications } from "../tools/context";
 import { messageOwner, readDiscord } from "../tools/discord";
 import { manageJobs, profile } from "../tools/personal";
@@ -29,6 +30,7 @@ User profile (stated facts outrank tentative patterns; forgotten facts must not 
 ${userContext()}
 ask_user: consequential ambiguity/decisions; confirm inferred recurring preferences before profile writes.`,
   model,
+  hooks: { afterToolCall: logToolFailure },
   tools: {
     web_search: webSearch,
     weather,

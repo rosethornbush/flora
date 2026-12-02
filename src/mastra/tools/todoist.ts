@@ -20,6 +20,13 @@ export async function refreshTodoistTools() {
   await todoist?.disconnect();
   todoist = errors.todoist ? undefined : next;
   todoistTools = errors.todoist ? {} : tools;
+  for (const [name, tool] of Object.entries(todoistTools))
+    if (
+      (tool.mcp?.annotations?.readOnlyHint !== true ||
+        tool.mcp.annotations.destructiveHint === true) &&
+      /comment|collaborat|invite|share|assign|message|send|notif/i.test(name)
+    )
+      delete todoistTools[name];
   return todoistTools;
 }
 

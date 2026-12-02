@@ -18,7 +18,8 @@ export const outline = process.env.OUTLINE_API_KEY
         outline: {
           url: new URL(process.env.OUTLINE_MCP_URL || "https://docs.apt346.casa/mcp"),
           requestInit: { headers },
-          requireToolApproval: ({ annotations }) => annotations?.readOnlyHint !== true,
+          requireToolApproval: ({ annotations }) =>
+            annotations?.readOnlyHint !== true || annotations.destructiveHint === true,
         },
       },
     })
@@ -26,6 +27,14 @@ export const outline = process.env.OUTLINE_API_KEY
 
 export const outlineTools = (await outline?.listTools()) || {};
 for (const [name, tool] of Object.entries(outlineTools)) {
+  if (
+    (tool.mcp?.annotations?.readOnlyHint !== true ||
+      tool.mcp.annotations.destructiveHint === true) &&
+    !/^outline_(create|update|archive|restore|delete|move|duplicate)_document$/.test(name)
+  ) {
+    delete outlineTools[name];
+    continue;
+  }
   if (name === "outline_list_documents")
     tool.description +=
       " Find the owner's grocery/shopping-list document when no confirmed reference exists. Inputs: query?, collectionId?, includeArchived?, offset?, limit?. Ask the owner to choose ambiguous matches.";

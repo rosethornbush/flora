@@ -166,7 +166,12 @@ async function discoverChatgptTools(allowMissingAuth = false): Promise<Record<st
   const ids = new Set<string>();
   return Object.fromEntries(
     Object.entries(tools)
-      .filter(([name]) => enabledApps.has(name.slice("chatgpt_".length).split(".")[0]!))
+      .filter(
+        ([name, tool]) =>
+          enabledApps.has(name.slice("chatgpt_".length).split(".")[0]!) &&
+          tool.mcp?.annotations?.readOnlyHint === true &&
+          tool.mcp.annotations.destructiveHint !== true,
+      )
       .map(([name, tool]) => {
         const id = sanitizeToolId(name);
         if (ids.has(id)) throw new Error(`ChatGPT app tool name collision: ${id}`);

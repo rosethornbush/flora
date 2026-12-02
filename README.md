@@ -185,6 +185,16 @@ Questions and approvals survive restarts. Deleted question cards do not prevent 
 
 Keep the database, attachments and OAuth credentials when moving hosts or deploying in Docker. Credentials default to `~/.config/flora/oauth.json`; override with `CODEX_AUTH_FILE`. Codex uses the official OpenAI Responses SDK. Token refresh is locked across processes. If authentication expires, reconnect with `/codex connect`; the terminal alternative is `pnpm run codex:login`.
 
+### Prompt caching
+
+Flora sends stable hashed Codex session IDs scoped by agent and conversation/context, with deterministic tool ordering. Core instructions stay stable; fresh owner clock/profile/source context is appended at the model-request boundary without entering stored history. Public answers use their supplied message timestamp. The final-answer step disables tool calls while retaining their definitions. Native memory compaction remains enabled.
+
+Each completed model call logs `Model usage`: agent/model IDs, a call ID and hashed session ID, `inputTokens` (`total`, `noCache`, `cacheRead`, `cacheWrite`), `outputTokens`, and `durationMs`. Streaming calls also report `firstOutputMs`, measured to the first text, reasoning or tool-argument delta. Unreported counts remain unavailable rather than being counted as zero. These records contain no prompts, messages, page bodies or credentials.
+
+Native observation/reflection events log `Memory cycle`, with phase and numeric usage/counts. Their session ID matches the main conversation's model records, allowing cache hits before and after memory activity to be compared. An observation-complete event reports generated observations, not necessarily immediate activation; these logs support correlation rather than proving the cause of every miss. Tool discovery and compaction can legitimately change the reusable prefix. Helper agents, PII processing, observer and reflector calls have separate cache identities and usage records.
+
+After updating/rebuilding Flora, inspect `docker compose logs --since=10m flora`. Compare `inputTokens.cacheRead` against `inputTokens.total` over several calls in the same session, alongside latency and memory events. Prompt caching still generates a fresh answer on every call; there is no local answer replay cache, extra service, or new environment setting. Actual hit rates, latency gains and Codex allowance effects require live measurement.
+
 ## Checks
 
 `pnpm run lint`, `pnpm run fmt:check`, `pnpm exec tsc --noEmit`, `pnpm run build`.

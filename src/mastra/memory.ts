@@ -1,6 +1,6 @@
 import { Memory } from "@mastra/memory";
 
-import { createModel } from "./model";
+import { cacheSessionId, createModel, modelLogger } from "./model";
 import { storage } from "./storage";
 
 export const memory = new Memory({
@@ -25,6 +25,25 @@ export const memory = new Memory({
     },
     observationalMemory: {
       scope: "thread",
+      onDebugEvent: (event) => {
+        if (
+          ![
+            "observation_triggered",
+            "observation_complete",
+            "reflection_triggered",
+            "reflection_complete",
+            "reflection_failed",
+          ].includes(event.type)
+        )
+          return;
+        modelLogger.info("Memory cycle", {
+          phase: event.type,
+          sessionId: cacheSessionId("agent", event.threadId),
+          observationsBefore: event.inputTokens,
+          observationsAfter: event.outputTokens,
+          modelUsage: event.usage,
+        });
+      },
       retrieval: {
         scope: "resource",
         instructions:

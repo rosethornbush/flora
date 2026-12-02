@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { createLogger } from "@mastra/core/logger";
+import { ConsoleLogger } from "@mastra/core/logger";
 import { type JSONValue, wrapLanguageModel } from "ai";
 
 import { createLanguageModel } from "../providers/codex";
 import { resourceId } from "../state";
 
-export const modelLogger = createLogger({ name: "Flora models" });
+export const modelLogger = new ConsoleLogger({ name: "Flora models", level: "info" });
 
 export function cacheSessionId(agentId: string, contextId: JSONValue) {
   return createHash("sha256")

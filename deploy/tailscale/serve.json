@@ -1,0 +1,8 @@
+{
+  "TCP": {
+    "8883": {
+      "TCPForward": "mqtt:1883",
+      "TerminateTLS": "${TS_CERT_DOMAIN}"
+    }
+  }
+}

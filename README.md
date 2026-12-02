@@ -87,13 +87,34 @@ The multi-stage `Dockerfile` runs Node 24 Alpine as a non-root user. Only produc
 
 1. Copy `.env.example` to `.env` and set the Discord credentials and Google client credentials.
 2. Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/). Put its token in `CLOUDFLARE_TUNNEL_TOKEN`.
-3. Choose a stable hostname and set `FLORA_PUBLIC_URL=https://flora.example.com`. In the tunnel dashboard, route that hostname to `http://flora:8080`. Flora serves OAuth callbacks, `/healthz` and the authenticated Gmail notification endpoint; Studio and agent APIs are not exposed. Compose publishes only MQTT on VPS loopback.
+3. Choose a stable hostname and set `FLORA_PUBLIC_URL=https://flora.example.com`. In the tunnel dashboard, route that hostname to `http://flora:8080`. Flora serves OAuth callbacks, `/healthz` and the authenticated Gmail notification endpoint; Studio and agent APIs are not exposed. Compose publishes no host ports.
 4. Add `https://flora.example.com/oauth/google/callback` as an authorized redirect URI on the Google Web application client. Keep the localhost URI too if you still use local login.
-5. Configure the MQTT password file and credentials described under [Mac Messages and Find My](#mac-messages-and-find-my), then run `docker compose up -d --build`. In Discord, use `/codex connect`, `/google connect`, and `/todoist connect`. The login commands do not call the model.
+5. Configure [Tailscale](#tailscale-device) and the MQTT password file and credentials described under [Mac Messages and Find My](#mac-messages-and-find-my), then run `docker compose up -d --build`. In Discord, use `/codex connect`, `/google connect`, and `/todoist connect`. The login commands do not call the model.
 
 Compose keeps SQLite, images and Codex credentials in the `flora-data` volume at `/data`. Back it up; `docker compose down -v` deletes it. A new volume starts with no previous conversation or accounts. To keep an existing installation, stop it and migrate its database, attachments and Codex credentials before switching hosts.
 
 Google login sessions persist across restarts. Codex and Todoist login sessions do not; request a new link/code after restarting. Callback responses are not cached and do not load third-party resources. Avoid debug request logging at the tunnel or proxy because OAuth callback URLs contain short-lived authorization codes.
+
+### Tailscale device
+
+Compose runs the official Tailscale container as its own device named `flora`. The VPS host does not need Tailscale. State persists in `tailscale-data`, preserving the device identity across restarts. Userspace networking needs no host network, TUN device or privileged container. The browser remains on its isolated network.
+
+In the Tailscale admin console:
+
+1. Enable MagicDNS and HTTPS certificates.
+2. Define `tag:flora` with an appropriate tag owner. Grant `tag:flora` access to the Mac companion's TCP 443 and the Mac access to `tag:flora` TCP 8883. Merge these into the existing policy; broader existing allow rules also apply.
+3. Generate a non-ephemeral auth key tagged `tag:flora`, pre-approved if device approval is enabled. Set `FLORA_TAILSCALE_AUTHKEY` in the VPS `.env`. The saved identity is reused on restart; a fresh state volume needs a valid enrollment key.
+
+After starting Compose, check enrollment and the private MQTT listener:
+
+```sh
+docker compose exec tailscale tailscale status
+docker compose exec tailscale tailscale serve status
+```
+
+Use the device's actual full DNS name shown by Tailscale for MQTT, normally `flora.<tailnet>.ts.net`. Compose automatically forwards private TLS port 8883 to Mosquitto. No VPS-side `tailscale serve` command is needed; Funnel is disabled. The config directory is mounted read-only so native Serve configuration updates can be detected.
+
+Flora's Node HTTP(S) clients use Tailscale's outbound HTTP proxy, which resolves private tailnet names for Mac reads and the event stream. Local/Docker service requests bypass it. Public HTTP(S) requests using those clients also pass through the proxy; this is not an exit-node setup. Non-HTTP connections retain their normal Docker networking. The proxy and health endpoint have no host port bindings.
 
 ### Gmail monitoring
 
@@ -115,7 +136,7 @@ Install [imsg](https://github.com/openclaw/imsg/blob/main/docs/install.md) on th
 
 The companion binds to loopback and exposes authenticated status, chat/history reads and resumable events only. It never invokes send, mark-read or injection commands. Database replacement establishes a new baseline and records an unverifiable gap; reconnects reconcile recent edits in known chats.
 
-Join the Mac and VPS to the same tailnet and enable tailnet HTTPS. Expose the companion through a private, unused [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) HTTPS listener, restricted to Flora's VPS in tailnet grants. For the default port, run on the Mac:
+Join the Mac to the same tailnet as Flora's Docker device. Expose the companion through a private, unused [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) HTTPS listener, restricted to `tag:flora` in tailnet grants. For the default port, run on the Mac:
 
 ```sh
 tailscale serve --bg --https=443 http://127.0.0.1:8765
@@ -127,22 +148,16 @@ For Find My, use [FindMySyncPlus](https://github.com/manonstreet/FindMySyncPlus)
 
 The main Compose file includes Mosquitto. Before starting the stack, configure a Mosquitto password file outside the checkout with interactive `mosquitto_passwd` for `flora` and `flora-mac`; set its path in `FLORA_MQTT_PASSWORD_FILE` and make it readable by the broker. Set `FLORA_MQTT_USERNAME=flora` and `FLORA_MQTT_PASSWORD` to the subscriber's credentials. The bundled ACL gives Flora read-only access and the Mac app publishing access. Keep the default `findmysyncplus/` prefix, or update both the ACL and `FLORA_FINDMY_PREFIX` together.
 
-The broker binds only to VPS loopback. Add a private TLS forwarder for the Mac app, restricted by tailnet grants:
-
-```sh
-tailscale serve --bg --tls-terminated-tcp=8883 tcp://127.0.0.1:1883
-```
-
-Configure FindMySyncPlus with that VPS hostname, port 8883, TLS and the `flora-mac` credentials. No Home Assistant instance is needed. Flora uses `location_timestamp`, never the publisher's fallback `last_update`; it retains latest positions, not a movement archive. Select the primary phone in conversation. An origin is usable only with a source reporting online, a fix no older than five minutes, accuracy within 250 metres and no stale flag. Unknown or unusable fixes require an explicit origin.
+Configure FindMySyncPlus with Flora's Tailscale device hostname, port 8883, TLS and the `flora-mac` credentials. The container's Serve config forwards this to the broker; no host port or VPS Tailscale installation is used. No Home Assistant instance is needed. Flora uses `location_timestamp`, never the publisher's fallback `last_update`; it retains latest positions, not a movement archive. Select the primary phone in conversation. An origin is usable only with a source reporting online, a fix no older than five minutes, accuracy within 250 metres and no stale flag. Unknown or unusable fixes require an explicit origin.
 
 ### Start the updated stack
 
-Deploy the updated checkout to the VPS after configuring the services above, including `FLORA_MQTT_PASSWORD_FILE`. One Compose file starts Flora, Cloudflare Tunnel, browser/proxy and MQTT:
+Deploy the updated checkout to the VPS after configuring the services above, including `FLORA_TAILSCALE_AUTHKEY` and `FLORA_MQTT_PASSWORD_FILE`. One Compose file starts Flora, its Tailscale device, Cloudflare Tunnel, browser/proxy and MQTT:
 
 ```sh
 docker compose up -d --build
 docker compose ps
-docker compose logs --tail=100 flora browser browser-egress mqtt
+docker compose logs --tail=100 flora tailscale browser browser-egress mqtt
 ```
 
 Keep the existing `flora-data` volume so account connections and memory survive. Reconnect through `/codex connect`, `/google connect` or `/todoist connect` only if that account reports disconnected. The bot removes obsolete `/new` and `/steer` registrations on startup. Google monitoring needs the Pub/Sub settings before startup; the Mac companion and FindMySyncPlus run separately on the Mac.

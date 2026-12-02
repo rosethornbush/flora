@@ -13,10 +13,16 @@ services:
       FLORA_OAUTH_PORT: "8080"
       FLORA_BROWSER_URL: http://browser:8931/mcp
       FLORA_MQTT_URL: mqtt://mqtt:1883
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: http://tailscale:1055
+      HTTPS_PROXY: http://tailscale:1055
+      NO_PROXY: localhost,127.0.0.1,::1,flora,browser,mqtt,tailscale
     networks:
       - default
       - browser-control
     depends_on:
+      tailscale:
+        condition: service_healthy
       browser:
         condition: service_healthy
       mqtt:
@@ -46,6 +52,33 @@ services:
     depends_on:
       flora:
         condition: service_healthy
+
+  tailscale:
+    image: tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${FLORA_TAILSCALE_AUTHKEY:?Set FLORA_TAILSCALE_AUTHKEY}
+      TS_HOSTNAME: flora
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_EXTRA_ARGS: --advertise-tags=tag:flora
+      TS_OUTBOUND_HTTP_PROXY_LISTEN: ":1055"
+      TS_SERVE_CONFIG: /etc/tailscale/serve.json
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    volumes:
+      - tailscale-data:/var/lib/tailscale
+      - ./deploy/tailscale:/etc/tailscale:ro
+    depends_on:
+      mqtt:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9002/healthz"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
 
   browser:
     image: mcr.microsoft.com/playwright/mcp@sha256:2dfc17e08e8db54678ec965ce9ffb4100be0aa68135774d761bac9035ceb6668
@@ -107,8 +140,6 @@ services:
   mqtt:
     image: eclipse-mosquitto:2.0.23
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:1883:1883"
     volumes:
       - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./deploy/mosquitto.acl:/mosquitto/config/acl:ro
@@ -123,3 +154,4 @@ networks:
 volumes:
   flora-data:
   mqtt-data:
+  tailscale-data:

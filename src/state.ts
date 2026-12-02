@@ -89,6 +89,22 @@ export const questionSchema = z.object({
   multiple: z.boolean().default(false),
   messageId: z.string().optional(),
 });
+export const sourceSchema = z.object({
+  kind: z.literal("source"),
+  id: z.string(),
+  provider: z.enum(["discord", "gmail", "messages", "findmy"]),
+  channelId: z.string(),
+  authorId: z.string().optional(),
+  sentAt: z.string(),
+  receivedAt: z.string(),
+  editedAt: z.string().optional(),
+  deletedAt: z.string().optional(),
+  replyTo: z.string().optional(),
+  url: z.string().optional(),
+  runId: z.string().optional(),
+  direction: z.enum(["incoming", "outgoing"]),
+});
+export type Source = z.infer<typeof sourceSchema>;
 export const runSchema = z.object({
   kind: z.literal("run"),
   id: z.string(),
@@ -116,6 +132,9 @@ export const runSchema = z.object({
     .default([]),
   images: z.array(z.object({ path: z.string(), mediaType: z.string() })).default([]),
   approvalReason: z.string().optional(),
+  source: sourceSchema.optional(),
+  nativeRunIds: z.array(z.string()).default([]),
+  updates: z.array(z.string()).default([]),
 });
 export const jobSchema = z.object({
   kind: z.literal("job"),
@@ -139,7 +158,7 @@ export const factSchema = z.object({
   updatedAt: z.number(),
   forgotten: z.boolean().default(false),
 });
-const recordSchema = z.discriminatedUnion("kind", [runSchema, jobSchema, factSchema]);
+const recordSchema = z.discriminatedUnion("kind", [runSchema, jobSchema, factSchema, sourceSchema]);
 export type Run = z.infer<typeof runSchema>;
 export type Job = z.infer<typeof jobSchema>;
 export type Fact = z.infer<typeof factSchema>;
@@ -148,6 +167,7 @@ type RecordValue = z.infer<typeof recordSchema>;
 export function save(value: Run): Run;
 export function save(value: Job): Job;
 export function save(value: Fact): Fact;
+export function save(value: Source): Source;
 export function save(value: RecordValue) {
   db.prepare("INSERT OR REPLACE INTO flora_state (kind,id,owner,data) VALUES (?,?,?,?)").run(
     value.kind,
@@ -191,7 +211,20 @@ export function getRun(id: string) {
   const row = db
     .prepare("SELECT data FROM flora_state WHERE kind=? AND id=? AND owner=?")
     .get("run", id, resourceId);
-  return row ? runSchema.parse(JSON.parse(String(row.data))) : undefined;
+  return row
+    ? runSchema.parse(JSON.parse(String(row.data)))
+    : runs().find((run) => run.nativeRunIds.includes(id));
+}
+
+export function sources() {
+  return records("source").filter((row) => row.kind === "source");
+}
+
+export function getSource(id: string) {
+  const row = db
+    .prepare("SELECT data FROM flora_state WHERE kind='source' AND id=? AND owner=?")
+    .get(id, resourceId);
+  return row ? sourceSchema.parse(JSON.parse(String(row.data))) : undefined;
 }
 export function getJob(id: string) {
   const row = db
@@ -200,11 +233,22 @@ export function getJob(id: string) {
   return row ? jobSchema.parse(JSON.parse(String(row.data))) : undefined;
 }
 export function userContext() {
-  return facts()
+  const profile = facts()
     .map((fact) =>
       fact.forgotten
         ? `Do not infer or restore this forgotten fact from history: ${fact.text}`
         : `[${fact.id}; ${fact.certainty}; source ${fact.source}] ${fact.text}`,
     )
     .join("\n");
+  const changed = db
+    .prepare(
+      "SELECT data FROM flora_state WHERE kind='source' AND owner=? AND json_extract(data,'$.direction')='incoming' AND (json_extract(data,'$.editedAt') IS NOT NULL OR json_extract(data,'$.deletedAt') IS NOT NULL)",
+    )
+    .all(resourceId)
+    .map((row) => sourceSchema.parse(JSON.parse(String(row.data))))
+    .map(
+      (source) =>
+        `${source.id}: ${source.deletedAt ? `deleted ${source.deletedAt}` : `edited ${source.editedAt}`}. Re-read before using; discard unsupported older context.`,
+    );
+  return [profile, ...changed].filter(Boolean).join("\n");
 }

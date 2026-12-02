@@ -6,6 +6,7 @@ import { memory } from "../memory";
 import { model } from "../model";
 import { getToolSearch } from "../processors/tool-search";
 import { personalPolicy, profilePolicy, voice } from "../prompts";
+import { messageOwner, readDiscord } from "../tools/discord";
 import { manageJobs, profile } from "../tools/personal";
 import { weather } from "../tools/weather";
 import { webSearch } from "../tools/web";
@@ -32,6 +33,8 @@ Use ask_user for decisions or ambiguity that changes the requested work, and to 
     manage_jobs: manageJobs,
     profile,
     ask_user: askUserTool,
+    message_owner: messageOwner,
+    read_discord: readDiscord,
   },
   inputProcessors: () => [getToolSearch()],
   agents: { researcher },

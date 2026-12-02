@@ -2,13 +2,27 @@ import { mastra } from "../mastra";
 import { getJob, getRun, resourceId, save } from "../state";
 import { finishQuestion } from "./delivery";
 
-export const active = new Map<string, { controller: AbortController; finished: Promise<void> }>();
+export const active = new Map<
+  string,
+  {
+    controller: AbortController;
+    finished: Promise<void>;
+    ready: Promise<void>;
+    accepting: boolean;
+    inputs: Set<string>;
+  }
+>();
 
 export async function cancelRun(id: string) {
   const run = getRun(id);
   if (!run || !["running", "waiting", "cancelled"].includes(run.status)) return false;
   save({ ...run, status: "cancelled", pending: undefined, queuedQuestions: [] });
   active.get(id)?.controller.abort();
+  mastra.getAgent("agent").abortThreadStream({
+    resourceId,
+    threadId: run.threadId,
+    clearPendingSignals: true,
+  });
   mastra.getAgent("agent").abortRunStream(id);
   try {
     for (const question of [...(run.pending ? [run.pending] : []), ...run.queuedQuestions])

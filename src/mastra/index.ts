@@ -9,6 +9,7 @@ import { researcher } from "./agents/researcher";
 import { storage } from "./storage";
 import { chatgptTools } from "./tools/chatgpt";
 import { directions } from "./tools/directions";
+import { messageOwner, readDiscord } from "./tools/discord";
 import { googleTools } from "./tools/google";
 import { outlineTools } from "./tools/outline";
 import { manageJobs, profile } from "./tools/personal";
@@ -20,6 +21,8 @@ export const mastra = new Mastra({
   agents: { agent, judge, researcher, modeller, publicAgent },
   tools: {
     directions,
+    message_owner: messageOwner,
+    read_discord: readDiscord,
     ask_user: askUserTool,
     web_search: webSearch,
     weather,

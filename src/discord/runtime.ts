@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import type { MessageListInput } from "@mastra/core/agent/message-list";
+import { createMessageSignal, type AgentThreadSubscription } from "@mastra/core/agent";
 import { RequestContext } from "@mastra/core/request-context";
-import type { ChunkType } from "@mastra/core/stream";
+import type { ChunkType, MastraOnFinishCallbackArgs } from "@mastra/core/stream";
 import type { ToolAfterHookContext } from "@mastra/core/tools";
 import { container } from "@sapphire/framework";
 import { z } from "zod";
@@ -13,7 +13,16 @@ import { memory } from "../mastra/memory";
 import { chatgptTools } from "../mastra/tools/chatgpt";
 import { outlineTools } from "../mastra/tools/outline";
 import { todoistTools } from "../mastra/tools/todoist";
-import { facts, getRun, resourceId, runs, save, userContext, type Run } from "../state";
+import {
+  facts,
+  getRun,
+  resourceId,
+  runs,
+  save,
+  userContext,
+  type Run,
+  type Source,
+} from "../state";
 import { deliver, editMessage, finishQuestion } from "./delivery";
 import { splitReply, textMessage } from "./messages";
 import { active, cancelRun } from "./run-control";
@@ -50,20 +59,31 @@ export function enqueue<T>(task: (signal: AbortSignal) => Promise<T>) {
   );
   return result;
 }
-export function startDmConversation() {
-  return memory.createThread({
-    threadId: randomUUID(),
-    resourceId,
-    metadata: { source: "discord-dm" },
-  });
-}
+let conversation: ReturnType<typeof memory.createThread> | undefined;
 export async function getDmConversation() {
+  if (conversation) return conversation;
+  conversation = resolveDmConversation();
+  try {
+    return await conversation;
+  } catch (error) {
+    conversation = undefined;
+    throw error;
+  }
+}
+async function resolveDmConversation() {
   const { threads } = await memory.listThreads({
     filter: { resourceId, metadata: { source: "discord-dm" } },
     orderBy: { field: "createdAt", direction: "DESC" },
     perPage: 1,
   });
-  return threads[0] || startDmConversation();
+  return (
+    threads[0] ||
+    memory.createThread({
+      threadId: randomUUID(),
+      resourceId,
+      metadata: { source: "discord-dm" },
+    })
+  );
 }
 export async function stopCurrent() {
   queueVersion++;
@@ -75,28 +95,71 @@ export async function stopCurrent() {
   ))
     await cancelRun(run.id);
 }
-export async function steer(message: string, channelId: string) {
-  const previous =
-    (currentId ? getRun(currentId) : undefined) ||
-    runs().find((item) => item.status === "waiting" && item.channelId === channelId);
-  if (!previous)
-    return enqueue(async () => {
-      const thread = await getDmConversation();
-      return runTurn(message, thread.id, channelId, "steer");
-    });
-  const finished = active.get(previous.id)?.finished;
-  await cancelRun(previous.id);
-  await finished;
-  const completedActions = getRun(previous.id)?.completedActions || previous.completedActions;
-  return enqueue(() =>
-    runTurn(
-      `Original request: ${previous.prompt}\nCorrection: ${message}\nCompleted actions, do not repeat:\n${completedActions.join("\n")}`,
-      previous.threadId,
-      channelId,
-      "steer",
-      { images: previous.images, completedActions },
-    ),
-  );
+export async function submitMessage(prompt: string, images: Run["images"], source: Source) {
+  const thread = await getDmConversation();
+  const previous = currentId
+    ? getRun(currentId)
+    : runs().find((run) => run.status === "waiting" && run.threadId === thread.id);
+  let completedActions: Run["completedActions"] = [];
+  if (previous?.status === "waiting") {
+    await cancelRun(previous.id);
+    completedActions = previous.completedActions;
+    prompt = `Earlier owner request:\n${previous.prompt}\n\nNew owner message (${source.sentAt}):\n${prompt}\n\nCompleted actions; do not repeat:\n${completedActions.join("\n")}`;
+  }
+  const live = previous ? active.get(previous.id) : undefined;
+  if (previous && live) {
+    await live.ready;
+    if (live.accepting && previous.channelId === source.channelId) {
+      const files = await Promise.all(
+        images.map(async (image) => ({
+          type: "file" as const,
+          data: await readFile(image.path),
+          mediaType: image.mediaType,
+        })),
+      );
+      const input = createMessageSignal(
+        {
+          contents: [{ type: "text", text: prompt }, ...files],
+          attributes: {
+            source: "discord",
+            messageId: source.id,
+            channelId: source.channelId,
+            sentAt: source.sentAt,
+            replyTo: source.replyTo,
+          },
+        },
+        { id: `discord:${source.id}`, createdAt: source.sentAt },
+      );
+      live.inputs.add(input.id);
+      const accepted = await agent.sendSignal(input, {
+        resourceId,
+        threadId: thread.id,
+        runId: previous.id,
+        ifIdle: { behavior: "discard" },
+      }).accepted;
+      if (accepted.action === "deliver") {
+        const latest = getRun(previous.id)!;
+        save({
+          ...latest,
+          prompt: `${latest.prompt}\n\nOwner follow-up (${source.sentAt}, ${source.url}):\n${prompt}`,
+          images: [...latest.images, ...images],
+        });
+        save({ ...source, runId: previous.id });
+        return;
+      }
+      live.inputs.delete(input.id);
+    }
+    await live.finished;
+  }
+  const id = randomUUID();
+  save({ ...source, runId: id });
+  void runTurn(prompt, thread.id, source.channelId, source.url || "discord", {
+    images,
+    source,
+    id,
+    completedActions,
+  }).catch((error) => container.logger.error(error));
+  await active.get(id)?.ready;
 }
 
 export async function runTurn(
@@ -109,11 +172,13 @@ export async function runTurn(
     completedActions = [],
     id = randomUUID(),
     foreground = true,
+    source,
   }: {
     images?: Run["images"];
     completedActions?: Run["completedActions"];
     id?: string;
     foreground?: boolean;
+    source?: Source;
   } = {},
 ) {
   const run: Run = {
@@ -130,6 +195,9 @@ export async function runTurn(
     toolCalls: [],
     queuedQuestions: [],
     responseText: "",
+    source,
+    nativeRunIds: [],
+    updates: [],
   };
   save(run);
   return execute(run, undefined, foreground);
@@ -194,7 +262,10 @@ export async function resumeAnswer(
   if (signal?.aborted || getRun(id)?.status === "cancelled") return "Stopped.";
   const remaining = questions.filter((question) => question !== selected);
   save({ ...run, status: "running", pending: remaining[0], queuedQuestions: remaining.slice(1) });
-  return execute(run, answer, run.origin !== "scheduler");
+  void execute(run, answer, run.origin !== "scheduler").catch((error) =>
+    container.logger.error(error),
+  );
+  await active.get(id)?.ready;
 }
 
 async function execute(run: Run, answer?: string | string[] | boolean, foreground = true) {
@@ -203,7 +274,17 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
   const finished = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  active.set(run.id, { controller, finished });
+  let ready!: () => void;
+  const live = {
+    controller,
+    finished,
+    ready: new Promise<void>((resolve) => {
+      ready = resolve;
+    }),
+    accepting: true,
+    inputs: new Set<string>(),
+  };
+  active.set(run.id, live);
   if (foreground) currentId = run.id;
   const requestContext = new RequestContext();
   for (const [key, value] of Object.entries({
@@ -219,7 +300,15 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     memory: { thread: run.threadId, resource: resourceId },
     requestContext,
     abortSignal: AbortSignal.any([controller.signal, AbortSignal.timeout(600_000)]),
+    onFinish: (output: MastraOnFinishCallbackArgs<unknown>) => {
+      finalOutput = output;
+    },
     hooks: {
+      beforeToolCall: () => {
+        const latest = getRun(run.id)!;
+        requestContext.set("request", latest.prompt);
+        if (latest.status === "cancelled") throw new Error("Owner stopped this work.");
+      },
       afterToolCall: ({ toolName, input, output, error }: ToolAfterHookContext) => {
         if (error !== undefined || output === undefined) return;
         if (z.object({ isError: z.literal(true) }).safeParse(output).success) return;
@@ -246,6 +335,8 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       },
     },
   };
+  let finalOutput: MastraOnFinishCallbackArgs<unknown> | undefined;
+  let subscription: AgentThreadSubscription | undefined;
   const calls = new Map<string, Run["toolCalls"][number]>(
     run.toolCalls.map((call) => [call.id, call]),
   );
@@ -280,7 +371,20 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
         if (!channel?.isSendable()) throw new Error("Discord channel is unavailable.");
         const message = textMessage(preview);
         if (progressId) return channel.messages.edit(progressId, message);
-        progressId = (await channel.send(message)).id;
+        const sent = await channel.send(message);
+        progressId = sent.id;
+        save({
+          kind: "source",
+          provider: "discord",
+          id: sent.id,
+          channelId: run.channelId,
+          authorId: sent.author.id,
+          sentAt: sent.createdAt.toISOString(),
+          receivedAt: new Date().toISOString(),
+          url: sent.url,
+          runId: run.id,
+          direction: "outgoing",
+        });
         const latest = getRun(run.id);
         if (latest) save({ ...latest, statusMessageId: progressId });
       })
@@ -295,8 +399,20 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     () => void typing().catch((error) => container.logger.error(error)),
     8000,
   );
-  const onChunk = async (chunk: ChunkType) => {
+  const onChunk = async (chunk: ChunkType<unknown>) => {
     if (controller.signal.aborted) return;
+    const userInput = z
+      .object({ type: z.literal("data-user-message"), data: z.object({ id: z.string() }) })
+      .safeParse(chunk);
+    if (userInput.success) {
+      live.inputs.delete(userInput.data.data.id);
+      return;
+    }
+    if (chunk.runId && chunk.runId !== run.id) {
+      const latest = getRun(run.id)!;
+      if (!latest.nativeRunIds.includes(chunk.runId))
+        save({ ...latest, nativeRunIds: [...latest.nativeRunIds, chunk.runId] });
+    }
     if (chunk.type === "tool-call-input-streaming-start" && chunk.payload.providerExecuted) {
       const { toolCallId, toolName } = chunk.payload;
       calls.set(toolCallId, { id: toolCallId, label: `${toolName}(…)`, status: "Running" });
@@ -396,19 +512,41 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     }
   };
   try {
+    if (foreground)
+      subscription = await agent.subscribeToThread({ resourceId, threadId: run.threadId });
+    options.abortSignal.addEventListener(
+      "abort",
+      () => {
+        subscription?.abort({ clearPendingSignals: true });
+        subscription?.unsubscribe();
+      },
+      { once: true },
+    );
     await updateProgress();
     await typing();
-    let input: MessageListInput = run.prompt;
-    if (run.images.length) {
-      const imageParts = await Promise.all(
-        run.images.map(async (image) => ({
-          type: "image" as const,
-          image: `data:${image.mediaType};base64,${(await readFile(image.path)).toString("base64")}`,
-          mimeType: image.mediaType,
-        })),
-      );
-      input = [{ role: "user", content: [{ type: "text", text: run.prompt }, ...imageParts] }];
-    }
+    const files = await Promise.all(
+      run.images.map(async (image) => ({
+        type: "file" as const,
+        data: await readFile(image.path),
+        mediaType: image.mediaType,
+      })),
+    );
+    const input = createMessageSignal(
+      {
+        contents: [{ type: "text", text: run.prompt }, ...files],
+        attributes: {
+          source: run.origin,
+          channelId: run.channelId,
+          sentAt: run.source?.sentAt || new Date(run.createdAt).toISOString(),
+          messageId: run.source?.id,
+          replyTo: run.source?.replyTo,
+        },
+      },
+      {
+        id: run.source ? `discord:${run.source.id}` : randomUUID(),
+        createdAt: run.source?.sentAt || new Date(run.createdAt),
+      },
+    );
     let stream;
     if (answer === undefined) stream = await agent.stream(input, options);
     else if (run.pending?.kind !== "approval")
@@ -424,9 +562,19 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
         toolCallId: run.pending.toolCallId,
         reason: "Owner declined this action.",
       });
-    for await (const chunk of stream.fullStream) await onChunk(chunk);
-    const result = await stream.getFullOutput();
-    if (result.error) throw result.error;
+    ready();
+    for await (const chunk of subscription?.stream || stream.fullStream) {
+      const owner = chunk.runId ? getRun(chunk.runId) : undefined;
+      if (owner && owner.id !== run.id) continue;
+      await onChunk(chunk);
+      if (chunk.type === "error") throw new Error(String(chunk.payload.error));
+      if (getRun(run.id)?.pending || (chunk.type === "finish" && live.inputs.size === 0)) {
+        live.accepting = false;
+        break;
+      }
+    }
+    const result = finalOutput || (await stream.getFullOutput());
+    if (result.error) throw new Error(String(result.error));
     if (controller.signal.aborted || getRun(run.id)?.status === "cancelled") return "Stopped.";
     if (result.finishReason === "suspended" || getRun(run.id)?.pending) {
       save({ ...(getRun(run.id) || run), status: "waiting", responseText });
@@ -451,11 +599,11 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
     await progressPending;
     const [first, ...rest] = splitReply(text);
     if (progressId) await editMessage(run.channelId, progressId, first);
-    else await deliver(run.channelId, first);
-    for (const part of rest) await deliver(run.channelId, part);
+    else await deliver(run.channelId, first, undefined, run.id);
+    for (const part of rest) await deliver(run.channelId, part, undefined, run.id);
     if (foreground) {
       const signal = AbortSignal.any([controller.signal, profileController.signal]);
-      profilePending = profilePending.then(() => learnProfile(run, signal));
+      profilePending = profilePending.then(() => learnProfile(getRun(run.id) || run, signal));
     }
     return text;
   } catch (error) {
@@ -468,9 +616,12 @@ async function execute(run: Run, answer?: string | string[] | boolean, foregroun
       queuedQuestions: [],
       error: message,
     });
-    await deliver(run.channelId, `Could not finish: ${message.slice(0, 1500)}`);
+    await deliver(run.channelId, `Could not finish: ${message.slice(0, 1500)}`, undefined, run.id);
     throw error;
   } finally {
+    live.accepting = false;
+    ready();
+    subscription?.unsubscribe();
     clearInterval(typingTimer);
     const status = getRun(run.id)?.status;
     phase = "Failed";

@@ -1,21 +1,37 @@
 import { container } from "@sapphire/framework";
 import { DiscordAPIError } from "discord.js";
 
-import type { Run } from "../state";
+import { getSource, save, type Run } from "../state";
 import { pendingMessage, splitReply, textMessage } from "./messages";
 
-export async function deliver(channelId: string, text: string, run?: Run) {
+export async function deliver(channelId: string, text: string, run?: Run, runId = run?.id) {
   const channel = await container.client.channels.fetch(channelId);
   if (!channel?.isSendable()) throw new Error("Discord channel is unavailable.");
-  if (run) return (await channel.send(pendingMessage(run))).id;
   let id = "";
-  for (const chunk of splitReply(text)) id = (await channel.send(textMessage(chunk))).id;
+  for (const chunk of run ? [""] : splitReply(text)) {
+    const message = await channel.send(run ? pendingMessage(run) : textMessage(chunk));
+    id = message.id;
+    save({
+      kind: "source",
+      provider: "discord",
+      id,
+      channelId,
+      authorId: message.author.id,
+      sentAt: message.createdAt.toISOString(),
+      receivedAt: new Date().toISOString(),
+      url: message.url,
+      runId,
+      direction: "outgoing",
+    });
+  }
   return id;
 }
 export async function editMessage(channelId: string, messageId: string, text: string) {
   const channel = await container.client.channels.fetch(channelId);
   if (!channel?.isSendable()) throw new Error("Discord channel is unavailable.");
   await channel.messages.edit(messageId, textMessage(text));
+  const source = getSource(messageId);
+  if (source) save({ ...source, editedAt: new Date().toISOString() });
 }
 
 export async function finishQuestion(

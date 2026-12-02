@@ -21,7 +21,7 @@ await mastra.getStorage()!.init();
 const client = new SapphireClient({
   baseUserDirectory: new URL(".", import.meta.url),
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages],
-  partials: [Partials.Channel],
+  partials: [Partials.Channel, Partials.Message],
   allowedMentions: { parse: [], repliedUser: false },
 });
 
@@ -29,6 +29,8 @@ recoverForeground();
 await client.login(token);
 if (!client.isReady()) await once(client, Events.ClientReady);
 client.logger.info(`Flora ready as ${client.user!.tag}`);
+for (const command of (await client.application!.commands.fetch()).values())
+  if (command.name === "new" || command.name === "steer") await command.delete();
 const stopOAuthServer = await startOAuthServer({
   google: completeGoogleLogin,
   todoist: completeTodoistLogin,

@@ -23,7 +23,7 @@ export class HelpCommand extends Command {
       textMessage(
         [
           "Talk normally, send a voice message, or reply to a message to give me context. Our conversation continues across topics and restarts.",
-          "**Conversation**\nSend `stop` to interrupt.",
+          "**Conversation**\nNew messages steer ongoing work. Send `stop` to interrupt.",
           "**Accounts**\n`/google connect` · Gmail and Calendar\n`/todoist connect` · Todoist\n`/codex connect` · Flora's model and ChatGPT apps\nLogin commands work even when Codex is disconnected.",
           "**Work**\n`/status` · usage and active work\n`/tasks list` · background research\n`/jobs list` · reminders and recurring jobs\nYou can ask for these naturally too.",
           "`/ai` gives a separate public answer without personal accounts or conversation memory.",

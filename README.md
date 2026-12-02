@@ -128,7 +128,7 @@ Relevant new emails/texts may alert at any hour. Routine offline backlog becomes
 
 ### Public browser
 
-The main Compose file configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Native code execution, uploads, account logins, contact forms, checkout and booking tools are not exposed; interactive research actions pass a page-aware policy check.
+The main Compose file configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Flora receives navigation, snapshots, clicks, form interactions, waits, screenshots and close tools; browser actions run directly through Playwright MCP.
 
 ### Mac Messages and Find My
 

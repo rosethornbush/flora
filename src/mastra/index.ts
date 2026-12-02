@@ -2,7 +2,6 @@ import { Mastra } from "@mastra/core/mastra";
 import { askUserTool } from "@mastra/core/tools";
 
 import { agent } from "./agents/agent";
-import { browserSafety } from "./agents/browser-safety";
 import { judge } from "./agents/judge";
 import { modeller } from "./agents/modeller";
 import { publicAgent } from "./agents/public";
@@ -32,7 +31,6 @@ export const mastra = new Mastra({
     publicContext,
     publicPrivacy,
     triager,
-    browserSafety,
   },
   tools: {
     directions,

@@ -75,6 +75,8 @@ let recording: Promise<void> | undefined;
 export function recordNotifications(signal?: AbortSignal) {
   if (recording) return recording;
   recording = (async () => {
+    const pending = events("recording");
+    if (!pending.length) return;
     const thread = await getDmConversation();
     if (
       [...active.keys()].some((id) => getRun(id)?.threadId === thread.id) ||
@@ -82,7 +84,7 @@ export function recordNotifications(signal?: AbortSignal) {
       mastra.getAgent("agent").getActiveThreadRunId({ resourceId, threadId: thread.id })
     )
       return;
-    for (const event of events("recording")) {
+    for (const event of pending) {
       if (signal?.aborted) return;
       await rememberNotification(
         event.summary!,

@@ -4,7 +4,7 @@ import { SapphireClient } from "@sapphire/framework";
 import { Events, GatewayIntentBits, Partials } from "discord.js";
 
 import { mastra } from "../mastra";
-import { completeGoogleLogin } from "../mastra/google-client";
+import { completeGoogleLogin, gmailMonitoringConfigured } from "../mastra/google-client";
 import { completeTodoistLogin, stopTodoistLogin } from "../mastra/todoist-client";
 import { browser } from "../mastra/tools/browser";
 import { chatgpt } from "../mastra/tools/chatgpt";
@@ -59,7 +59,7 @@ const stopOAuthServer = await startOAuthServer({
       textMessage(`${provider}${account ? ` account ${account}` : ""} connected.`),
     );
     if (provider === "Google") await resumeGoogleRuns(channel.id);
-    if (provider === "Google" && account && process.env.FLORA_GMAIL_TOPIC)
+    if (provider === "Google" && account && gmailMonitoringConfigured)
       void syncGmail(account).catch(() =>
         client.logger.error(
           "Gmail monitoring unavailable; check Google connection and push configuration.",

@@ -9,7 +9,10 @@ import { getCursor, getSource, save, sources } from "../state";
 import { receiveCommunication } from "./communications";
 
 export async function watchMac(signal: AbortSignal) {
-  if (!process.env.FLORA_MAC_URL || !process.env.FLORA_MAC_TOKEN) return;
+  if (!process.env.FLORA_MAC_URL || !process.env.FLORA_MAC_TOKEN) {
+    save({ kind: "cursor", id: "health:messages", value: "not-configured", updatedAt: Date.now() });
+    return;
+  }
   while (!signal.aborted) {
     const controller = new AbortController();
     let watchdog: ReturnType<typeof setTimeout> | undefined;

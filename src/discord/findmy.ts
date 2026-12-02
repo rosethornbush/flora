@@ -13,7 +13,10 @@ const position = z.object({
 });
 
 export function startFindMy() {
-  if (!process.env.FLORA_MQTT_URL) return;
+  if (!process.env.FLORA_MQTT_URL) {
+    save({ kind: "cursor", id: "health:findmy", value: "not-configured", updatedAt: Date.now() });
+    return;
+  }
   const url = new URL(process.env.FLORA_MQTT_URL);
   if (!["mqtt:", "mqtts:"].includes(url.protocol) || url.username || url.password)
     throw new Error("Use MQTT URL without embedded credentials.");

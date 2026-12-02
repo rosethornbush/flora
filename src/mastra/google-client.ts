@@ -20,6 +20,12 @@ export const googleClientOptions = {
   clientSecret: process.env.GOOGLE_CLIENT_SECRET,
   redirectUri: googleRedirectUrl,
 };
+export const gmailMonitoringConfigured = Boolean(
+  publicOrigin &&
+  process.env.FLORA_GMAIL_TOPIC &&
+  process.env.FLORA_GMAIL_SUBSCRIPTION &&
+  process.env.FLORA_PUBSUB_EMAIL,
+);
 const credentialsSchema = z.object({
   access_token: z.string().nullish(),
   refresh_token: z.string().nullish(),

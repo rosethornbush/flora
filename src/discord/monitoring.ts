@@ -1,5 +1,6 @@
 import { container } from "@sapphire/framework";
 
+import { save } from "../state";
 import { processCommunications } from "./communications";
 import { startFindMy } from "./findmy";
 import { reconcileGmail } from "./gmail-monitor";
@@ -14,6 +15,7 @@ export function startMonitoring() {
   try {
     stopFindMy = startFindMy();
   } catch {
+    save({ kind: "cursor", id: "health:findmy", value: "unavailable", updatedAt: Date.now() });
     container.logger.error("Find My monitoring unavailable; check MQTT configuration.");
   }
   let lastReconciled = 0;

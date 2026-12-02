@@ -3,8 +3,9 @@ import { z } from "zod";
 
 import { readMac } from "../../mac/client";
 import { macChatSchema, macMessageSchema } from "../../mac/protocol";
-import { events, getCursor, getEvent, locations, save } from "../../state";
+import { events, getCursor, getEvent, googleOAuthStorage, locations, save } from "../../state";
 import { needsApproval } from "../agents/judge";
+import { gmailMonitoringConfigured } from "../google-client";
 import { trustedContext } from "./personal";
 
 export const readNotifications = createTool({
@@ -35,7 +36,7 @@ export const readNotifications = createTool({
 export const deviceContext = createTool({
   id: "device_context",
   description:
-    "Inspect cached Find My device/item/person locations and configured Mac capabilities. Returns source timestamps/accuracy/freshness, never live GPS claims. Owner must select primary phone via set_primary before using owner location. Unknown/stale/coarse fix requires an explicit origin. All visible Find My entries allowed; no movement history or contacting others.",
+    "Inspect cached Find My positions and Gmail/Mac monitoring configuration/status. Source timestamps/accuracy/freshness, never live GPS/completeness claims. Select owner's primary phone via set_primary before location use. Unknown/stale/coarse fix requires explicit origin. All exported Find My entries allowed; no movement history or contacting others.",
   inputSchema: z.discriminatedUnion("action", [
     z.object({ action: z.literal("show") }),
     z.object({ action: z.literal("set_primary"), id: z.string().min(1) }),
@@ -55,13 +56,23 @@ export const deviceContext = createTool({
     const primary = getCursor("primary-device")?.value;
     return {
       primary,
+      gmail: {
+        configured: gmailMonitoringConfigured,
+        accounts: googleOAuthStorage
+          .accounts()
+          .map((account) => ({ account, lastSync: getCursor(`health:gmail:${account}`) })),
+      },
       mac: {
-        configured: Boolean(process.env.FLORA_MAC_URL),
+        configured: Boolean(process.env.FLORA_MAC_URL && process.env.FLORA_MAC_TOKEN),
         status: getCursor("health:messages"),
         gap: getCursor("health:messages-gap"),
       },
       findmy: {
-        configured: Boolean(process.env.FLORA_MQTT_URL),
+        configured: Boolean(
+          process.env.FLORA_MQTT_URL &&
+          process.env.FLORA_MQTT_USERNAME &&
+          process.env.FLORA_MQTT_PASSWORD,
+        ),
         status: getCursor("health:findmy"),
       },
       locations: locations().map((location) => {

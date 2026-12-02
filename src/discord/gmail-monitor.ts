@@ -3,7 +3,11 @@ import { container } from "@sapphire/framework";
 import { OAuth2Client } from "google-auth-library";
 import { z } from "zod";
 
-import { getGoogleAccounts, GoogleLoginRequiredError } from "../mastra/google-client";
+import {
+  getGoogleAccounts,
+  gmailMonitoringConfigured,
+  GoogleLoginRequiredError,
+} from "../mastra/google-client";
 import { readMessagePart } from "../mastra/tools/google";
 import { publicOrigin } from "../oauth-config";
 import { getCursor, save } from "../state";
@@ -161,20 +165,14 @@ async function readUpdates(account: string) {
 }
 
 export async function handleGmailPush(authorization: string | undefined, body: string) {
-  if (
-    !publicOrigin ||
-    !process.env.FLORA_GMAIL_TOPIC ||
-    !process.env.FLORA_GMAIL_SUBSCRIPTION ||
-    !process.env.FLORA_PUBSUB_EMAIL
-  )
-    throw new Error("Gmail push not configured.");
+  if (!gmailMonitoringConfigured) throw new Error("Gmail push not configured.");
   if (!authorization?.startsWith("Bearer ")) throw new Error("Gmail push authentication required.");
   const ticket = await verifier.verifyIdToken({
     idToken: authorization.slice(7),
     audience: `${publicOrigin}/events/gmail`,
   });
   const claims = ticket.getPayload();
-  if (claims?.email !== process.env.FLORA_PUBSUB_EMAIL || claims.email_verified !== true)
+  if (!claims || claims.email !== process.env.FLORA_PUBSUB_EMAIL || claims.email_verified !== true)
     throw new Error("Gmail push identity rejected.");
   const envelope = z
     .object({
@@ -189,7 +187,7 @@ export async function handleGmailPush(authorization: string | undefined, body: s
 }
 
 export async function reconcileGmail() {
-  if (!process.env.FLORA_GMAIL_TOPIC) return;
+  if (!gmailMonitoringConfigured) return;
   let accounts;
   try {
     accounts = await getGoogleAccounts();

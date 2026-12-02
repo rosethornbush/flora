@@ -138,11 +138,12 @@ services:
       - browser-egress
 
   mqtt:
-    image: eclipse-mosquitto:2.0.23
+    image: flora-mqtt:local
+    build:
+      context: .
+      dockerfile: deploy/mosquitto.Dockerfile
     restart: unless-stopped
     volumes:
-      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./deploy/mosquitto.acl:/mosquitto/config/acl:ro
       - ${FLORA_MQTT_PASSWORD_FILE:?Set FLORA_MQTT_PASSWORD_FILE}:/mosquitto/config/passwords:ro
       - mqtt-data:/mosquitto/data
 

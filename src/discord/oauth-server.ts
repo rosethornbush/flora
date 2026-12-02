@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { promisify } from "node:util";
 
 import { oauthPort, publicOrigin } from "../oauth-config";
+import { handleGmailPush } from "./gmail-monitor";
 
 export async function startOAuthServer({
   google,
@@ -22,10 +23,6 @@ export async function startOAuthServer({
     response.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Content-Type", "text/plain; charset=utf-8");
-    if (request.method !== "GET") {
-      response.writeHead(405, { Allow: "GET" }).end("Method not allowed.");
-      return;
-    }
     let redirect: URL;
     try {
       redirect = new URL(request.url || "/", publicOrigin);
@@ -35,6 +32,29 @@ export async function startOAuthServer({
     }
     if (redirect.origin !== publicOrigin) {
       response.writeHead(400).end("Invalid callback.");
+      return;
+    }
+    if (redirect.pathname === "/events/gmail" && request.method === "POST") {
+      void (async () => {
+        try {
+          let body = "";
+          for await (const chunk of request) {
+            body += chunk.toString();
+            if (Buffer.byteLength(body) > 64000) {
+              response.writeHead(413).end("Notification too large.");
+              return;
+            }
+          }
+          await handleGmailPush(request.headers.authorization, body);
+          response.writeHead(204).end();
+        } catch {
+          response.writeHead(503).end("Notification not accepted.");
+        }
+      })();
+      return;
+    }
+    if (request.method !== "GET") {
+      response.writeHead(405, { Allow: "GET" }).end("Method not allowed.");
       return;
     }
     if (redirect.pathname === "/healthz") {

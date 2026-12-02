@@ -11,7 +11,9 @@ import { outline } from "../mastra/tools/outline";
 import { todoist, todoistTools, refreshTodoistTools } from "../mastra/tools/todoist";
 import { startBackgroundDelivery } from "./background";
 import { ownerId, token } from "./config";
+import { syncGmail } from "./gmail-monitor";
 import { textMessage } from "./messages";
+import { startMonitoring } from "./monitoring";
 import { startOAuthServer } from "./oauth-server";
 import { recoverForeground, resumeGoogleRuns, stopProfileLearning } from "./runtime";
 import { startScheduler } from "./scheduler";
@@ -56,16 +58,24 @@ const stopOAuthServer = await startOAuthServer({
       textMessage(`${provider}${account ? ` account ${account}` : ""} connected.`),
     );
     if (provider === "Google") await resumeGoogleRuns(channel.id);
+    if (provider === "Google" && account && process.env.FLORA_GMAIL_TOPIC)
+      void syncGmail(account).catch(() =>
+        client.logger.error(
+          "Gmail monitoring unavailable; check Google connection and push configuration.",
+        ),
+      );
   },
   reportError: (message) => client.logger.error(message),
 });
 const stopBackgroundDelivery = startBackgroundDelivery();
+const stopMonitoring = startMonitoring();
 const scheduler = await startScheduler();
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, async () => {
     stopTodoistLogin();
     await stopOAuthServer?.();
     stopBackgroundDelivery();
+    await stopMonitoring();
     clearInterval(scheduler);
     await stopProfileLearning();
     await mastra.shutdown();

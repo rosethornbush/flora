@@ -4,7 +4,7 @@ import { ChannelType, DiscordAPIError } from "discord.js";
 import { z } from "zod";
 
 import { deliver } from "../../discord/delivery";
-import { getRun, getSource, runs, save } from "../../state";
+import { getEvent, getRun, getSource, runs, save } from "../../state";
 import { trustedContext } from "./personal";
 
 export const messageOwner = createTool({
@@ -65,28 +65,32 @@ export const readDiscord = createTool({
                 JSON.stringify(component.toJSON()).toLowerCase().includes(query.toLowerCase()),
               ),
           )
-          .map((message) => ({
-            id: message.id,
-            channelId: channel.id,
-            authorId: message.author.id,
-            sentAt: message.createdAt.toISOString(),
-            editedAt: message.editedAt?.toISOString(),
-            url: message.url,
-            replyTo: message.reference?.messageId,
-            text: message.content,
-            components: message.components.map((component) => component.toJSON()),
-            embeds: message.embeds.map((embed) => ({
-              title: embed.title,
-              description: embed.description,
-              url: embed.url,
-            })),
-            attachments: [...message.attachments.values()].map((attachment) => ({
-              id: attachment.id,
-              name: attachment.name,
-              contentType: attachment.contentType,
-            })),
-            runId: getSource(message.id)?.runId,
-          })),
+          .map((message) => {
+            const source = getSource(message.id);
+            return {
+              id: message.id,
+              channelId: channel.id,
+              authorId: message.author.id,
+              sentAt: message.createdAt.toISOString(),
+              editedAt: message.editedAt?.toISOString(),
+              url: message.url,
+              replyTo: message.reference?.messageId,
+              text: message.content,
+              components: message.components.map((component) => component.toJSON()),
+              embeds: message.embeds.map((embed) => ({
+                title: embed.title,
+                description: embed.description,
+                url: embed.url,
+              })),
+              attachments: [...message.attachments.values()].map((attachment) => ({
+                id: attachment.id,
+                name: attachment.name,
+                contentType: attachment.contentType,
+              })),
+              runId: source?.runId,
+              notification: source?.runId ? getEvent(source.runId)?.relatedSources : undefined,
+            };
+          }),
         nextBefore: messageId ? undefined : messages.at(-1)?.id,
         storedMatches: query
           ? runs()

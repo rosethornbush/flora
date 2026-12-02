@@ -1,0 +1,71 @@
+import { createTool } from "@mastra/core/tools";
+import { z } from "zod";
+
+import { events, getCursor, locations, save } from "../../state";
+import { needsApproval } from "../agents/judge";
+import { trustedContext } from "./personal";
+
+export const readNotifications = createTool({
+  id: "read_notifications",
+  description:
+    "Inspect recent communication alerts, related source IDs/times and delivery/triage failures. No source bodies or external changes. Failed/uncertain delivery never means undelivered; inspect original Discord message before any retry.",
+  inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(25) }),
+  requestContextSchema: trustedContext,
+  execute: async ({ limit }) =>
+    events(undefined, limit).map((event) => ({
+      id: event.id,
+      status: event.status,
+      source: event.source,
+      relatedSources: event.relatedSources,
+      summary: event.summary,
+      messageId: event.messageId,
+      error: event.error,
+    })),
+});
+
+export const deviceContext = createTool({
+  id: "device_context",
+  description:
+    "Inspect cached Find My device/item/person locations and configured Mac capabilities. Returns source timestamps/accuracy/freshness, never live GPS claims. Owner must select primary phone via set_primary before using owner location. Unknown/stale/coarse fix requires an explicit origin. All visible Find My entries allowed; no movement history or contacting others.",
+  inputSchema: z.discriminatedUnion("action", [
+    z.object({ action: z.literal("show") }),
+    z.object({ action: z.literal("set_primary"), id: z.string().min(1) }),
+  ]),
+  requestContextSchema: trustedContext,
+  requireApproval: async (input, context) => {
+    if (input.action === "show") return false;
+    const trusted = trustedContext.parse(context?.requestContext);
+    return needsApproval("device_context", JSON.stringify(input), trusted.request, trusted.runId);
+  },
+  execute: async (input) => {
+    if (input.action === "set_primary") {
+      if (!locations().some((location) => location.id === input.id))
+        throw new Error("Select a known device ID.");
+      save({ kind: "cursor", id: "primary-device", value: input.id, updatedAt: Date.now() });
+    }
+    const primary = getCursor("primary-device")?.value;
+    return {
+      primary,
+      mac: { configured: Boolean(process.env.FLORA_MAC_URL), status: getCursor("health:messages") },
+      findmy: {
+        configured: Boolean(process.env.FLORA_MQTT_URL),
+        status: getCursor("health:findmy"),
+      },
+      locations: locations().map((location) => {
+        const ageMs = location.locatedAt ? Date.now() - Date.parse(location.locatedAt) : undefined;
+        return {
+          ...location,
+          primary: location.id === primary,
+          usableOrigin:
+            location.id === primary &&
+            ageMs !== undefined &&
+            ageMs >= 0 &&
+            ageMs <= 5 * 60_000 &&
+            location.accuracy !== undefined &&
+            location.accuracy <= 250 &&
+            location.isOld !== true,
+        };
+      }),
+    };
+  },
+});

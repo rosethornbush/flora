@@ -158,7 +158,58 @@ export const factSchema = z.object({
   updatedAt: z.number(),
   forgotten: z.boolean().default(false),
 });
-const recordSchema = z.discriminatedUnion("kind", [runSchema, jobSchema, factSchema, sourceSchema]);
+export const cursorSchema = z.object({
+  kind: z.literal("cursor"),
+  id: z.string(),
+  value: z.string(),
+  generation: z.string().optional(),
+  updatedAt: z.number(),
+  expiresAt: z.number().optional(),
+});
+export const eventSchema = z.object({
+  kind: z.literal("event"),
+  id: z.string(),
+  source: sourceSchema,
+  status: z.enum([
+    "pending",
+    "ignored",
+    "digest",
+    "ready",
+    "sending",
+    "recording",
+    "delivered",
+    "failed",
+  ]),
+  body: z.string().optional(),
+  summary: z.string().optional(),
+  error: z.string().optional(),
+  messageId: z.string().optional(),
+  catchup: z.boolean().default(false),
+  relatedSources: z.array(sourceSchema).default([]),
+});
+export const locationSchema = z.object({
+  kind: z.literal("location"),
+  id: z.string(),
+  name: z.string(),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracy: z.number().nonnegative().optional(),
+  locatedAt: z.iso.datetime({ offset: true }).optional(),
+  receivedAt: z.iso.datetime({ offset: true }),
+  isOld: z.boolean().optional(),
+});
+export type Cursor = z.infer<typeof cursorSchema>;
+export type IncomingEvent = z.infer<typeof eventSchema>;
+export type Location = z.infer<typeof locationSchema>;
+const recordSchema = z.discriminatedUnion("kind", [
+  runSchema,
+  jobSchema,
+  factSchema,
+  sourceSchema,
+  cursorSchema,
+  eventSchema,
+  locationSchema,
+]);
 export type Run = z.infer<typeof runSchema>;
 export type Job = z.infer<typeof jobSchema>;
 export type Fact = z.infer<typeof factSchema>;
@@ -168,6 +219,9 @@ export function save(value: Run): Run;
 export function save(value: Job): Job;
 export function save(value: Fact): Fact;
 export function save(value: Source): Source;
+export function save(value: Cursor): Cursor;
+export function save(value: IncomingEvent): IncomingEvent;
+export function save(value: Location): Location;
 export function save(value: RecordValue) {
   db.prepare("INSERT OR REPLACE INTO flora_state (kind,id,owner,data) VALUES (?,?,?,?)").run(
     value.kind,
@@ -225,6 +279,35 @@ export function getSource(id: string) {
     .prepare("SELECT data FROM flora_state WHERE kind='source' AND id=? AND owner=?")
     .get(id, resourceId);
   return row ? sourceSchema.parse(JSON.parse(String(row.data))) : undefined;
+}
+export function getCursor(id: string) {
+  const row = db
+    .prepare("SELECT data FROM flora_state WHERE kind='cursor' AND id=? AND owner=?")
+    .get(id, resourceId);
+  return row ? cursorSchema.parse(JSON.parse(String(row.data))) : undefined;
+}
+export function getEvent(id: string) {
+  const row = db
+    .prepare("SELECT data FROM flora_state WHERE kind='event' AND id=? AND owner=?")
+    .get(id, resourceId);
+  return row ? eventSchema.parse(JSON.parse(String(row.data))) : undefined;
+}
+export function events(status?: IncomingEvent["status"], limit = 100) {
+  const rows = status
+    ? db
+        .prepare(
+          "SELECT data FROM flora_state WHERE kind='event' AND owner=? AND json_extract(data,'$.status')=? ORDER BY rowid ASC LIMIT ?",
+        )
+        .all(resourceId, status, limit)
+    : db
+        .prepare(
+          "SELECT data FROM flora_state WHERE kind='event' AND owner=? ORDER BY rowid DESC LIMIT ?",
+        )
+        .all(resourceId, limit);
+  return rows.map((row) => eventSchema.parse(JSON.parse(String(row.data))));
+}
+export function locations() {
+  return records("location").filter((row) => row.kind === "location");
 }
 export function getJob(id: string) {
   const row = db

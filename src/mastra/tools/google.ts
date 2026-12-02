@@ -243,7 +243,7 @@ export const searchGmail = createTool({
     );
   },
 });
-function readMessagePart(part: gmail_v1.Schema$MessagePart, mimeType: string): string[] {
+export function readMessagePart(part: gmail_v1.Schema$MessagePart, mimeType: string): string[] {
   if (part.filename) return [];
   if (part.mimeType === mimeType && part.body?.data)
     return [Buffer.from(part.body.data, "base64url").toString("utf8")];

@@ -2,19 +2,17 @@
 
 Rose's personal Discord assistant. Sapphire handles Discord; Mastra runs agents, memory and background research. Codex OAuth uses your subscription with `gpt-6-luna`, including image input.
 
-Only `DISCORD_OWNER_ID` can use Flora. Messages use Discord Components V2. No shell, browser or skill marketplace.
+Only `DISCORD_OWNER_ID` can use Flora. Messages use Discord Components V2. Optional public browsing runs in isolated Docker services; Mac access uses a private read-only companion. Neither exposes a general shell or filesystem.
 
 ## Use
 
-- DM Flora for one ongoing, open-ended conversation: chat, brainstorm, vent or switch topics. History survives restarts; only `/new` starts a fresh conversation. Attach up to four PNG, JPEG, WebP or GIF images, up to 10 MB each.
+- DM Flora for one ongoing conversation across topics and restarts. New messages steer active work at the next model boundary. An in-flight action may already have finished. Attach up to four PNG, JPEG, WebP, GIF, PDF, plain-text or Markdown files, up to 10 MB each. Text documents are limited to 100,000 characters; unsupported formats are rejected.
 - Forward a Discord message and add your instructions. Flora uses forwarded text, embeds and attachment links as context; supported images and audio use the same attachment handling.
-- Reply to any message in Flora's DM to include its text, embeds, components and attachment links as context. Referenced images and audio share the four-attachment limit. Replies to pending questions answer that question; replies to other messages continue the conversation.
+- Reply to a message in Flora's DM to include its context and up to three reply ancestors. Deeper history is available through private DM lookup. Source IDs, sent/edit/receipt times and reply relationships are retained. Referenced attachments share the four-file limit. Replies to pending questions answer that question; other messages continue or redirect the work.
 - Send voice messages or audio attachments; Flora transcribes them through your Codex subscription, then responds in text. Spoken answers work for pending questions too. Each message allows up to four attachments, up to 10 MB each; audio is limited to 10 minutes and 30 MB decoded per file. Longer audio is rejected, not truncated.
-- `/ai prompt:...` returns one public answer with temporary context; it keeps no conversation memory or follow-up thread. It works as a server-installed or user-installed command, including in other DMs. It can use web search and weather, without access to your profile or connected personal accounts. PII redaction checks the request and reply; failed privacy checks stop the response.
-- The thinking message updates as work progresses and includes **Stop this response**. Tool names appear while running; raw arguments and tool traces stay out of the final reply. Questions use buttons for short single-choice lists, selects for longer or multiple choices, and a **Write answer** modal for free text. You can still answer by text or voice.
-- `/new` starts a fresh DM conversation; previous chats remain available for recall.
+- `/ai prompt:...` returns a standalone public answer. A private selector supplies relevant non-sensitive preferences; a privacy check approves that context before public web/weather tools receive it. PII redaction and a final privacy check gate publication. The public agent has no private account tools or raw history and does not update private memory. Failed checks publish only a generic error. This runs independently of DM steering.
+- Flora types before tools run, shows tool names with argument previews and truthful statuses, then gives the final answer. It can send useful progress or partial results while continuing work. Questions retain buttons, selects and a **Write answer** modal; text and voice answers also work.
 - Send exactly `stop` to cancel current work, its background tasks and queued follow-ups. Independent background tasks and schedules continue.
-- `/steer message:...` interrupts current work and continues with your correction, preserving completed-action records.
 - `/status` shows live Codex allowance remaining and reset times alongside active work. Usage covers the whole linked account, including Codex outside Flora. `/tasks list`, `/tasks show id:...` and `/tasks cancel id:...` manage background research.
 - `/jobs list`, `/jobs show id:...` and `/jobs cancel id:...` manage reminders and recurring jobs. Cancelling a schedule, through chat or a command, also stops its active occurrence.
 - `/help` shows conversation controls, account connections and work commands without needing the model.
@@ -24,7 +22,9 @@ Only `DISCORD_OWNER_ID` can use Flora. Messages use Discord Components V2. No sh
 
 Ask naturally for weather, web searches, URL reading, background research, reminders, recurring tasks or past conversations. Codex handles web searches, opening pages and finding text server-side through your subscription. Citation annotations become clickable links in Discord. Weather uses wttr.in with wttr.is as a fallback, without an API key. Answer questions with choices, the Write answer modal, or a DM reply. Parallel tool calls keep their questions and approvals separate. Schedule changes pass through a separate tool-free judge. When the judge declines or fails, Flora asks for approval before executing.
 
-Flora searches for Outline, Todoist, Google, directions and enabled ChatGPT app tools when needed, loading up to three matches per search. Mention an app such as `@Target` in your DM to use it. Apps use the ChatGPT account connected through `/codex connect` or `pnpm run codex:login`. Search Service, Shop, Target and GitHub are enabled by default. To add another connected app, add its integration slug to `CHATGPT_APPS` in `.env` (a comma-separated list, e.g. `search_service,shop,target,github,klarna_shopping_search`), then restart Flora. Install or connect apps at chatgpt.com first. App calls not explicitly marked read-only require your approval. Connected apps are unavailable to public `/ai`.
+Ask for grocery preparation, meals, appointment/concert details, flight comparisons, purchase research, briefings, departure checks, condition watches or follow-through. These combine existing tools with current context. Recurring work needs an approved real schedule. Watches stay silent until a condition newly matches or meaningfully changes; unavailable sources become visible failures. Preparation and watches are read-only. Email/text drafts stay in your DM; Flora does not send messages to other people, purchase, book, invite attendees or notify them. Calendar writes are limited to owned events without attendees.
+
+Flora discovers Outline, Todoist, Google, directions, configured browser and enabled ChatGPT app tools, loading up to three matches per search. Mention an app such as `@Target` to use it. Apps use the ChatGPT account linked through `/codex connect` or `pnpm run codex:login`. Search Service, Shop, Target and GitHub are enabled by default; add other integration slugs to `CHATGPT_APPS`, then restart. Connected app tools must be explicitly read-only. Outline document changes retain approval checks; communication/sharing tools are excluded. Connected apps are unavailable to public `/ai`.
 
 App widgets are not rendered in Discord. Target search results expose selected catalog fields to Flora: product IDs, names, descriptions, brands, links, prices and shipping availability. Other widget metadata stays hidden. Other apps may still return widget-only results; an empty tool response does not mean there were no matches.
 
@@ -87,7 +87,7 @@ The multi-stage `Dockerfile` runs Node 24 Alpine as a non-root user. Only produc
 
 1. Copy `.env.example` to `.env` and set the Discord credentials and Google client credentials.
 2. Create a [remotely managed Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/). Put its token in `CLOUDFLARE_TUNNEL_TOKEN`.
-3. Choose a stable hostname and set `FLORA_PUBLIC_URL=https://flora.example.com`. In the tunnel dashboard, route that hostname to `http://flora:8080`. Flora serves only OAuth callback routes and `/healthz`, not Studio or an agent API. No VPS ports are published.
+3. Choose a stable hostname and set `FLORA_PUBLIC_URL=https://flora.example.com`. In the tunnel dashboard, route that hostname to `http://flora:8080`. Flora serves OAuth callbacks, `/healthz` and the authenticated Gmail notification endpoint; Studio and agent APIs are not exposed. The base Compose file publishes no VPS ports.
 4. Add `https://flora.example.com/oauth/google/callback` as an authorized redirect URI on the Google Web application client. Keep the localhost URI too if you still use local login.
 5. Run `docker compose up -d --build`. In Discord, use `/codex connect`, `/google connect`, and `/todoist connect`. The login commands do not call the model.
 
@@ -95,9 +95,80 @@ Compose keeps SQLite, images and Codex credentials in the `flora-data` volume at
 
 Google login sessions persist across restarts. Codex and Todoist login sessions do not; request a new link/code after restarting. Callback responses are not cached and do not load third-party resources. Avoid debug request logging at the tunnel or proxy because OAuth callback URLs contain short-lived authorization codes.
 
+### Gmail monitoring
+
+In the Google Cloud project used by the OAuth client, create a Pub/Sub topic and grant `gmail-api-push@system.gserviceaccount.com` publishing access. Create an authenticated push subscription targeting `${FLORA_PUBLIC_URL}/events/gmail`. Set its OIDC audience to that exact URL and choose a push service account.
+
+Set `FLORA_GMAIL_TOPIC`, `FLORA_GMAIL_SUBSCRIPTION` and `FLORA_PUBSUB_EMAIL` to the full resource names and that service-account email. Follow [Google's authenticated push setup](https://cloud.google.com/pubsub/docs/authenticate-push-subscriptions) for the required IAM permissions. Flora verifies the Google-signed token, audience, verified email and subscription before accepting a notice.
+
+First synchronization establishes a new-arrival baseline. Subsequent notices use incremental Gmail history; watches renew daily, with reconciliation every five minutes for missed notifications. Existing linked Gmail read scopes suffice. Gmail's internal date is labeled as provider receipt time; sender-declared Date headers remain source evidence.
+
+Relevant new emails/texts may alert at any hour. Routine offline backlog becomes one catchup; currently urgent items remain separate. References and useful summaries persist; temporary monitored message bodies are discarded after processing. Ask to inspect notifications or source status to see failures and last sync times.
+
+### Public browser
+
+Add `-f compose.browser.yaml` to the base Compose command. It configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Native code execution, uploads, account logins, contact forms, checkout and booking tools are not exposed; interactive research actions pass a page-aware policy check.
+
+For example, after configuring the chosen services:
+
+```sh
+docker compose -f compose.yaml -f compose.browser.yaml up -d --build
+```
+
+### Mac Messages and Find My
+
+Install [imsg](https://github.com/openclaw/imsg/blob/main/docs/install.md) on the Mac with `brew install steipete/tap/imsg`. Sign in to Messages and grant the companion runtime Full Disk Access. SMS additionally needs iPhone Text Message Forwarding. In the Mac checkout, run `pnpm install --frozen-lockfile`, copy `.env.mac.example` to `.env.mac`, set a random token of at least 32 characters, and run `pnpm run mac:start`. Use `FLORA_IMSG_PATH` when the executable is not on the service's PATH. The Mac must remain awake and connected for live monitoring.
+
+The companion binds to loopback and exposes authenticated status, chat/history reads and resumable events only. It never invokes send, mark-read or injection commands. Database replacement establishes a new baseline and records an unverifiable gap; reconnects reconcile recent edits in known chats.
+
+Join the Mac and VPS to the same tailnet and enable tailnet HTTPS. Expose the companion through a private, unused [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) HTTPS listener, restricted to Flora's VPS in tailnet grants. For the default port, run on the Mac:
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:8765
+```
+
+Set `FLORA_MAC_URL` to that private HTTPS address and use the same `FLORA_MAC_TOKEN` on Flora. Do not copy the main `.env` to the Mac. For login startup, fill the absolute Node/checkout paths in `deploy/flora-mac.plist` before installing it as a LaunchAgent. These source files do not install or enable the service themselves.
+
+For Find My, use [FindMySyncPlus](https://github.com/manonstreet/FindMySyncPlus) and its documented key-extraction workflow. Devices/items require macOS 14.4 or later; friend locations require macOS 15 or later. Extraction temporarily changes SIP/AMFI; restore and verify protection afterward. Keep keys in the Mac app's Keychain and grant that app Full Disk Access. Import the required device and friend keys, assign/export all entries Flora should receive, and enable its MQTT scheduler and login startup. Newly visible entries also need export assignment; the feed is not proof of a complete Find My inventory.
+
+Add `-f compose.devices.yaml` to the Compose command. Configure a Mosquitto password file outside the checkout with interactive `mosquitto_passwd` for `flora` and `flora-mac`; set its path in `FLORA_MQTT_PASSWORD_FILE` and make it readable by the broker. Set `FLORA_MQTT_USERNAME=flora` and `FLORA_MQTT_PASSWORD` to the subscriber's credentials. The bundled ACL gives Flora read-only access and the Mac app publishing access. Keep the default `findmysyncplus/` prefix, or update both the ACL and `FLORA_FINDMY_PREFIX` together.
+
+The broker binds only to VPS loopback. Add a private TLS forwarder for the Mac app, restricted by tailnet grants:
+
+```sh
+tailscale serve --bg --tls-terminated-tcp=8883 tcp://127.0.0.1:1883
+```
+
+Configure FindMySyncPlus with that VPS hostname, port 8883, TLS and the `flora-mac` credentials. No Home Assistant instance is needed. Flora uses `location_timestamp`, never the publisher's fallback `last_update`; it retains latest positions, not a movement archive. Select the primary phone in conversation. An origin is usable only with a source reporting online, a fix no older than five minutes, accuracy within 250 metres and no stale flag. Unknown or unusable fixes require an explicit origin.
+
+### Start the updated stack
+
+Deploy the updated checkout to the VPS after configuring the services above. Basic conversation, steering, source references, PDFs and memory need only the base stack. Browser and Find My add their respective overlays; use the same file list on later Compose commands. With both enabled:
+
+```sh
+docker compose -f compose.yaml -f compose.browser.yaml -f compose.devices.yaml up -d --build
+docker compose -f compose.yaml -f compose.browser.yaml -f compose.devices.yaml ps
+docker compose -f compose.yaml -f compose.browser.yaml -f compose.devices.yaml logs --tail=100 flora browser browser-egress mqtt
+```
+
+Keep the existing `flora-data` volume so account connections and memory survive. Reconnect through `/codex connect`, `/google connect` or `/todoist connect` only if that account reports disconnected. The bot removes obsolete `/new` and `/steer` registrations on startup. Google monitoring needs the Pub/Sub settings before startup; the Mac companion and FindMySyncPlus run separately on the Mac.
+
+Check the actual Discord flow after startup:
+
+- Start research, send a correction while it works, and confirm the final answer follows the correction. Ask for an interim update during longer work. Send `stop` to cancel.
+- Reply to a previous DM and attach a small PDF or text document; confirm Flora can use the cited source and document.
+- Ask for source status, recent Messages and exported devices. Select the primary phone and confirm its fix timestamp/accuracy before using it for departure advice.
+- After Gmail/Messages report ready, have a new relevant incoming message arrive. Confirm one owner-DM alert and ask about it in a follow-up. Initial Gmail sync deliberately skips old mail.
+- Ask for a public-page browser lookup, then an owner-approved reminder/watch with a real time or interval. Confirm delivery in the same DM.
+- Use `/ai` in a shared channel with a harmless request and confirm the reply contains no private details. This spot check does not establish complete privacy coverage.
+
 ## Local data
 
-Conversations, user profile, pending decisions, schedules and background task state persist in SQLite. Resource memory follows your Discord user ID across chats. Mastra observational memory compacts long conversations; recall retrieves original messages. Ask Flora to show, correct or forget profile facts. Inferred patterns are marked tentative. Forgetting profile facts retains conversation history. Profile learning runs separately from the conversation; your next message does not wait for it.
+Conversations, profile, operational memory, source references, pending decisions, schedules and task/event state persist in SQLite. Native working memory retains verified resource references, active situations, successful procedures and labeled inferred routines. Lasting stated personal facts remain in profile. Ask to inspect, correct or forget either kind; corrections and suppression outrank old observations. A confirmed Outline reference survives restarts; its contents are fetched fresh before use or editing.
+
+Mastra observations/reflection compact the continuous conversation. Original source times, IDs and replies remain visible in compact headers; native admission timestamps preserve memory ordering when input arrives late. Button/modal answers retain separate interaction references. Edits/deletions invalidate older source context and stop affected active work, without replaying actions. Profile learning uses owner-authored text rather than quoted documents or forwarded messages.
+
+Delivered alerts, reminders and research/preparation results join private conversation context when the thread is idle. Active follow-ups receive recent delivered context directly. Split messages retain individual IDs. Uncertain sends stop for review rather than blind replay; memory persistence failures do not resend already-delivered messages. Source status distinguishes configuration, last observed state and fresh usable data.
 
 Default database: `file:./mastra.db`. Set `FLORA_DATABASE_URL=file:/absolute/path/mastra.db` so Studio and the bot share the same file. Images persist in `.flora/attachments`; override with `FLORA_ATTACHMENTS_DIR`.
 

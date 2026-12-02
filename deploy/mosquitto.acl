@@ -1,0 +1,9 @@
+user flora
+topic read findmysyncplus/#
+topic read homeassistant/device_tracker/+/config
+
+user flora-mac
+topic write findmysyncplus/#
+topic write homeassistant/#
+topic read homeassistant/status
+topic read findmysyncplus/#

@@ -6,7 +6,7 @@ import { memory } from "../memory";
 import { model } from "../model";
 import { getToolSearch } from "../processors/tool-search";
 import { personalPolicy, profilePolicy, voice } from "../prompts";
-import { deviceContext, readNotifications } from "../tools/context";
+import { deviceContext, readMessages, readNotifications } from "../tools/context";
 import { messageOwner, readDiscord } from "../tools/discord";
 import { manageJobs, profile } from "../tools/personal";
 import { weather } from "../tools/weather";
@@ -38,6 +38,7 @@ ask_user: consequential ambiguity/decisions; confirm inferred recurring preferen
     read_discord: readDiscord,
     device_context: deviceContext,
     read_notifications: readNotifications,
+    read_messages: readMessages,
   },
   inputProcessors: () => [getToolSearch()],
   agents: { researcher },

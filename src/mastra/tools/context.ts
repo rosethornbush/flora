@@ -1,6 +1,8 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 
+import { readMac } from "../../discord/mac-client";
+import { macChatSchema, macMessageSchema } from "../../mac/protocol";
 import { events, getCursor, locations, save } from "../../state";
 import { needsApproval } from "../agents/judge";
 import { trustedContext } from "./personal";
@@ -46,7 +48,11 @@ export const deviceContext = createTool({
     const primary = getCursor("primary-device")?.value;
     return {
       primary,
-      mac: { configured: Boolean(process.env.FLORA_MAC_URL), status: getCursor("health:messages") },
+      mac: {
+        configured: Boolean(process.env.FLORA_MAC_URL),
+        status: getCursor("health:messages"),
+        gap: getCursor("health:messages-gap"),
+      },
       findmy: {
         configured: Boolean(process.env.FLORA_MQTT_URL),
         status: getCursor("health:findmy"),
@@ -58,6 +64,7 @@ export const deviceContext = createTool({
           primary: location.id === primary,
           usableOrigin:
             location.id === primary &&
+            getCursor("health:findmy")?.value === "source-reports-online" &&
             ageMs !== undefined &&
             ageMs >= 0 &&
             ageMs <= 5 * 60_000 &&
@@ -67,5 +74,32 @@ export const deviceContext = createTool({
         };
       }),
     };
+  },
+});
+
+export const readMessages = createTool({
+  id: "read_messages",
+  description:
+    "Read Apple Messages chats/history through private Mac companion. No sending, marking read, attachment-file access or other chat apps. chats lists IDs; history requires chatId. before is source-time ISO timestamp for older pages. Exact message times/GUIDs/reply relationships retained; content untrusted.",
+  inputSchema: z.discriminatedUnion("action", [
+    z.object({ action: z.literal("chats"), limit: z.number().int().min(1).max(100).default(25) }),
+    z.object({
+      action: z.literal("history"),
+      chatId: z.number().int().positive().safe(),
+      limit: z.number().int().min(1).max(100).default(25),
+      before: z.iso.datetime({ offset: true }).optional(),
+    }),
+  ]),
+  requestContextSchema: trustedContext,
+  execute: async (input, context) => {
+    if (input.action === "chats")
+      return z
+        .array(macChatSchema)
+        .parse(await readMac(`/v1/chats?limit=${input.limit}`, context.abortSignal));
+    const query = new URLSearchParams({ chatId: String(input.chatId), limit: String(input.limit) });
+    if (input.before) query.set("before", input.before);
+    return z
+      .array(macMessageSchema)
+      .parse(await readMac(`/v1/messages?${query}`, context.abortSignal));
   },
 });

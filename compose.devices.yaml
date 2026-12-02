@@ -1,0 +1,21 @@
+services:
+  flora:
+    environment:
+      FLORA_MQTT_URL: mqtt://mqtt:1883
+    depends_on:
+      mqtt:
+        condition: service_started
+
+  mqtt:
+    image: eclipse-mosquitto:2.0.23
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./deploy/mosquitto.acl:/mosquitto/config/acl:ro
+      - ${FLORA_MQTT_PASSWORD_FILE:?Set FLORA_MQTT_PASSWORD_FILE}:/mosquitto/config/passwords:ro
+      - mqtt-data:/mosquitto/data
+
+volumes:
+  mqtt-data:

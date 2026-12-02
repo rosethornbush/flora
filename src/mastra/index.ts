@@ -10,7 +10,7 @@ import { researcher } from "./agents/researcher";
 import { triager } from "./agents/triager";
 import { storage } from "./storage";
 import { chatgptTools } from "./tools/chatgpt";
-import { deviceContext, readNotifications } from "./tools/context";
+import { deviceContext, readMessages, readNotifications } from "./tools/context";
 import { directions } from "./tools/directions";
 import { messageOwner, readDiscord } from "./tools/discord";
 import { googleTools } from "./tools/google";
@@ -37,6 +37,7 @@ export const mastra = new Mastra({
     read_discord: readDiscord,
     device_context: deviceContext,
     read_notifications: readNotifications,
+    read_messages: readMessages,
     ask_user: askUserTool,
     web_search: webSearch,
     weather,

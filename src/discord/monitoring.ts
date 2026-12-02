@@ -1,10 +1,21 @@
 import { container } from "@sapphire/framework";
 
 import { processCommunications } from "./communications";
+import { startFindMy } from "./findmy";
 import { reconcileGmail } from "./gmail-monitor";
+import { watchMac } from "./mac-client";
 
 export function startMonitoring() {
   const controller = new AbortController();
+  const mac = watchMac(controller.signal).catch(() =>
+    container.logger.error("Mac Messages monitoring unavailable."),
+  );
+  let stopFindMy: ReturnType<typeof startFindMy>;
+  try {
+    stopFindMy = startFindMy();
+  } catch {
+    container.logger.error("Find My monitoring unavailable; check MQTT configuration.");
+  }
   let lastReconciled = 0;
   let syncing: Promise<void> | undefined;
   const tick = () => {
@@ -30,6 +41,11 @@ export function startMonitoring() {
   return async () => {
     controller.abort();
     clearInterval(timer);
-    await Promise.allSettled([syncing, processCommunications(controller.signal)]);
+    await Promise.allSettled([
+      syncing,
+      processCommunications(controller.signal),
+      mac,
+      stopFindMy?.(),
+    ]);
   };
 }

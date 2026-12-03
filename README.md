@@ -1,6 +1,6 @@
 # flora
 
-Rose's personal Discord assistant. Sapphire handles Discord; Mastra runs agents, memory and background research. Codex OAuth uses your subscription with `gpt-6-luna`, including image input.
+Personal Discord assistant. Sapphire handles Discord; Mastra runs agents, memory and background research. Codex OAuth uses your subscription with `gpt-6-luna`, including image input.
 
 Only `DISCORD_OWNER_ID` can use Flora. Messages use Discord Components V2. Optional public browsing runs in isolated Docker services; Mac access uses a private read-only companion. Neither exposes a general shell or filesystem.
 

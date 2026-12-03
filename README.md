@@ -124,7 +124,7 @@ Set `FLORA_GMAIL_TOPIC`, `FLORA_GMAIL_SUBSCRIPTION` and `FLORA_PUBSUB_EMAIL` to 
 
 First synchronization establishes a new-arrival baseline. Subsequent notices use incremental Gmail history; watches renew daily, with reconciliation every five minutes for missed notifications. Existing linked Gmail read scopes suffice. Gmail's internal date is labeled as provider receipt time; sender-declared Date headers remain source evidence.
 
-Relevant new emails/texts may alert at any hour. Routine offline backlog becomes one catchup; currently urgent items remain separate. References and useful summaries persist; temporary monitored message bodies are discarded after processing. Ask to inspect notifications or source status to see failures and last sync times.
+New emails/texts may alert at any hour when they deserve attention: meaningful changes, decisions or actions, including material terms/rights changes as informational notices. Expected application-received acknowledgments stay quiet unless they contain a real next step or consequential new detail. Unsolicited marketing/recruitment stays quiet without known owner interest or an explicit watch; changes to an already booked event can still alert. Routine offline backlog becomes one catchup; currently urgent items remain separate. References and useful summaries persist; temporary monitored message bodies are discarded after processing. Ask to inspect notifications or source status to see failures and last sync times.
 
 ### Public browser
 

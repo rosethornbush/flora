@@ -126,6 +126,8 @@ First synchronization establishes a new-arrival baseline. Subsequent notices use
 
 New emails/texts may alert at any hour when they deserve attention: meaningful changes, decisions or actions, including material terms/rights changes as informational notices. Expected application-received acknowledgments stay quiet unless they contain a real next step or consequential new detail. Unsolicited marketing/recruitment stays quiet without known owner interest or an explicit watch; changes to an already booked event can still alert. Routine offline backlog becomes one catchup; currently urgent items remain separate. References and useful summaries persist; temporary monitored message bodies are discarded after processing. Ask to inspect notifications or source status to see failures and last sync times.
 
+Private verification-code alerts include the exact codes, preserving leading zeros, plus the service and expiration when supplied. Distinct codes retain their source times; known expired codes stay quiet. Receiving a code alone is not treated as evidence of unauthorized access.
+
 ### Public browser
 
 The main Compose file configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Flora receives navigation, snapshots, clicks, form interactions, waits, screenshots and close tools; browser actions run directly through Playwright MCP.

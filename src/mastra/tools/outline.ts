@@ -16,7 +16,11 @@ export const outline = process.env.OUTLINE_API_KEY
       id: "flora-outline",
       servers: {
         outline: {
-          url: new URL(process.env.OUTLINE_MCP_URL || "https://docs.apt346.casa/mcp"),
+          url: new URL(
+            z
+              .url({ error: "Set OUTLINE_MCP_URL to your Outline MCP endpoint." })
+              .parse(process.env.OUTLINE_MCP_URL),
+          ),
           requestInit: { headers },
           requireToolApproval: ({ annotations }) =>
             annotations?.readOnlyHint !== true || annotations.destructiveHint === true,

@@ -59,9 +59,9 @@ Hosted Codex search needs no separate web search API key.
 
 Set `HERE_API_KEY` for driving, public transit, walking and biking directions. No HERE app ID is needed. Flora uses existing profile preferences when you omit a travel mode and asks for an origin when needed. Transit supports departure or arrival times; driving estimates exclude live traffic. Each call makes at most two place lookups and one routing request, without retries. HERE usage is not tracked locally or capped against your monthly free allowance.
 
-Outline connects through MCP when `OUTLINE_API_KEY` is set. Its default endpoint is `https://docs.apt346.casa/mcp`; override with `OUTLINE_MCP_URL`. Flora discovers the available document tools at startup. Read-only tools run directly. The approval judge allows clearly requested edits; uncertain or unrequested changes ask for Discord approval.
+Outline connects through MCP when `OUTLINE_API_KEY` is set. Set `OUTLINE_MCP_URL` to your own Outline MCP endpoint; there is no default server. A missing or invalid URL fails configuration before any request sends the key. Flora discovers the available document tools at startup. Read-only tools run directly. The approval judge allows clearly requested edits; uncertain or unrequested changes ask for Discord approval.
 
-For Cloudflare Access, set `OUTLINE_CF_ACCESS_CLIENT_ID` and `OUTLINE_CF_ACCESS_CLIENT_SECRET` to a service token allowed by the application's Service Auth policy. Authelia is Access's identity provider; the service token handles Access without interactive login. Outline authenticates the bearer API key. Without `OUTLINE_API_KEY`, Outline tools are disabled.
+For Cloudflare Access, set `OUTLINE_CF_ACCESS_CLIENT_ID` and `OUTLINE_CF_ACCESS_CLIENT_SECRET` to a service token allowed by the application's Service Auth policy. Access verifies the service token without interactive login, and Outline verifies the bearer API key. Without `OUTLINE_API_KEY`, Outline tools are disabled.
 
 With hosted callbacks, use `/todoist connect` in Flora's DM. The browser returns to Flora automatically, and tools reload without restarting. Todoist registers its OAuth client on first connection; no API key is needed. Credentials persist in SQLite.
 

@@ -139,8 +139,11 @@ async function readUpdates(account: string) {
     if (!data.labelIds?.includes("INBOX")) continue;
     const sentAt = new Date(Number(data.internalDate)).toISOString();
     const headers = data.payload?.headers?.filter((header) =>
-      ["from", "to", "subject", "date"].includes(header.name?.toLowerCase() || ""),
+      ["from", "to", "subject", "date", "message-id"].includes(header.name?.toLowerCase() || ""),
     );
+    const internetMessageId = headers
+      ?.find((header) => header.name?.toLowerCase() === "message-id")
+      ?.value?.trim();
     const body = data.payload
       ? readMessagePart(data.payload, "text/plain").join("\n") ||
         readMessagePart(data.payload, "text/html").join("\n")
@@ -153,7 +156,9 @@ async function readUpdates(account: string) {
         channelId: data.threadId || messageId,
         sentAt,
         receivedAt: new Date().toISOString(),
-        url: `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#inbox/${messageId}`,
+        url: internetMessageId
+          ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#search/${encodeURIComponent(`in:anywhere rfc822msgid:${internetMessageId}`)}`
+          : undefined,
         direction: "incoming",
         timeBasis: "received",
       },

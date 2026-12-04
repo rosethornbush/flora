@@ -128,6 +128,8 @@ New emails/texts may alert at any hour when they deserve attention: meaningful c
 
 Private verification-code alerts include the exact codes, preserving leading zeros, plus the service and expiration when supplied. Distinct codes retain their source times; known expired codes stay quiet. Receiving a code alone is not treated as evidence of unauthorized access.
 
+Private email and Messages alerts retain useful pickup/access codes, reference numbers, locations, deadlines and clickable action links from the source, including tokenized links. These details are delivered to the owner rather than being replaced with a sensitivity warning or a link back to the inbox. Missing source values are not invented. Relaying a link does not open or activate it.
+
 ### Public browser
 
 The main Compose file configures `FLORA_BROWSER_URL` and starts pinned Playwright MCP and Squid images. Browser state is ephemeral, with no bot data/credentials or host control port. Public HTTP(S) traffic passes through a proxy that rejects private, loopback, link-local and tailnet destinations. Flora receives navigation, snapshots, clicks, form interactions, waits, screenshots and close tools; browser actions run directly through Playwright MCP.
